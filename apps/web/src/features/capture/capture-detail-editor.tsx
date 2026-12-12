@@ -3,6 +3,8 @@
 import type { CaptureResponse, ScenarioResponse } from "@misura/api-client";
 import { useActionState, useCallback, useState, useTransition } from "react";
 
+import { ConfirmDialog } from "@/components/app/confirm-dialog";
+
 import {
   acceptCaptureScenarioAction,
   deleteCaptureAction,
@@ -10,7 +12,10 @@ import {
   unmarkScenarioDoneAction,
   updateCaptureAction,
 } from "./actions";
-import { initialUpdateCaptureActionState } from "./capture-action-state";
+import {
+  initialUpdateCaptureActionState,
+  type UpdateCaptureActionState,
+} from "./capture-action-state";
 import { CaptureDetailEditorView } from "./capture-detail-editor-view";
 import {
   captureStatusMessage,
@@ -37,8 +42,20 @@ export function CaptureDetailEditor({
   initialScenario,
 }: CaptureDetailEditorProps) {
   const [status, setStatus] = useState(initialStatus);
+  const [editing, setEditing] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [state, formAction, pending] = useActionState(
-    updateCaptureAction.bind(null, captureId),
+    async (
+      previous: UpdateCaptureActionState,
+      formData: FormData,
+    ): Promise<UpdateCaptureActionState> => {
+      const next = await updateCaptureAction(captureId, previous, formData);
+      // 保存できたら、入力欄を閉じる。失敗したときは、開いたままにして、入力を残す
+      if (next.status === "success") {
+        setEditing(false);
+      }
+      return next;
+    },
     initialUpdateCaptureActionState,
   );
   const [deletePending, startDeleteTransition] = useTransition();
@@ -69,10 +86,7 @@ export function CaptureDetailEditor({
   const visibleScenario = completed && !showClarification ? scenario : null;
 
   function handleDelete() {
-    if (!window.confirm("この記録を削除しますか？")) {
-      return;
-    }
-
+    setConfirmingDelete(false);
     setDeleteError(undefined);
     startDeleteTransition(async () => {
       const result = await deleteCaptureAction(captureId);
@@ -127,45 +141,58 @@ export function CaptureDetailEditor({
   }
 
   return (
-    <CaptureDetailEditorView
-      defaultValue={defaultValue}
-      timeLabel={timeLabel}
-      statusMessage={captureStatusMessage(status)}
-      fieldError={
-        state.status === "error" ? state.fieldErrors?.rawText : undefined
-      }
-      message={state.status === "idle" ? undefined : state.message}
-      errorMessage={deleteError}
-      pollingError={pollingError}
-      pollingRetryButtonProps={{ onClick: retryPolling }}
-      retryError={retryError}
-      retryPending={retryPending}
-      retryButtonProps={
-        status === "failed" ? { onClick: handleRetry } : undefined
-      }
-      clarificationText={showClarification ? clarificationText : undefined}
-      scenarioSummary={
-        visibleScenario ? scenarioSummary(visibleScenario) : undefined
-      }
-      scenarioAccepted={visibleScenario?.status === "accepted"}
-      acceptButtonProps={
-        visibleScenario?.status === "proposed"
-          ? { onClick: handleAccept }
-          : undefined
-      }
-      acceptPending={acceptPending}
-      acceptError={acceptError}
-      scenarioDone={Boolean(visibleScenario?.doneAt)}
-      undoDoneButtonProps={
-        visibleScenario?.doneAt ? { onClick: handleUndoDone } : undefined
-      }
-      undoDonePending={undoDonePending}
-      undoDoneError={undoDoneError}
-      editingDisabled={editingDisabled}
-      updatePending={pending}
-      updateFormProps={{ action: formAction }}
-      deletePending={deletePending}
-      deleteButtonProps={{ onClick: handleDelete }}
-    />
+    <>
+      <CaptureDetailEditorView
+        defaultValue={defaultValue}
+        timeLabel={timeLabel}
+        statusMessage={captureStatusMessage(status)}
+        fieldError={
+          state.status === "error" ? state.fieldErrors?.rawText : undefined
+        }
+        message={state.status === "idle" ? undefined : state.message}
+        errorMessage={deleteError}
+        pollingError={pollingError}
+        pollingRetryButtonProps={{ onClick: retryPolling }}
+        retryError={retryError}
+        retryPending={retryPending}
+        retryButtonProps={
+          status === "failed" ? { onClick: handleRetry } : undefined
+        }
+        clarificationText={showClarification ? clarificationText : undefined}
+        scenarioSummary={
+          visibleScenario ? scenarioSummary(visibleScenario) : undefined
+        }
+        scenarioAccepted={visibleScenario?.status === "accepted"}
+        acceptButtonProps={
+          visibleScenario?.status === "proposed"
+            ? { onClick: handleAccept }
+            : undefined
+        }
+        acceptPending={acceptPending}
+        acceptError={acceptError}
+        scenarioDone={Boolean(visibleScenario?.doneAt)}
+        undoDoneButtonProps={
+          visibleScenario?.doneAt ? { onClick: handleUndoDone } : undefined
+        }
+        undoDonePending={undoDonePending}
+        undoDoneError={undoDoneError}
+        editable={!editingDisabled}
+        editing={editing && !editingDisabled}
+        editButtonProps={{ onClick: () => setEditing(true) }}
+        closeEditButtonProps={{ onClick: () => setEditing(false) }}
+        updatePending={pending}
+        updateFormProps={{ action: formAction }}
+        deletePending={deletePending}
+        deleteButtonProps={{ onClick: () => setConfirmingDelete(true) }}
+      />
+      <ConfirmDialog
+        open={confirmingDelete}
+        title="この記録を削除"
+        description="戻せない"
+        confirmLabel="削除"
+        onConfirm={handleDelete}
+        onClose={() => setConfirmingDelete(false)}
+      />
+    </>
   );
 }

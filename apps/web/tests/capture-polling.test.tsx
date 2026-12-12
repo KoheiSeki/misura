@@ -290,9 +290,8 @@ describe("CaptureDetailEditor polling", () => {
     );
 
     expect(screen.getByText("記録中")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "保存する" }).hasAttribute("disabled"),
-    ).toBe(true);
+    // 処理中は、書き換えられないので、編集のアイコンを出さない
+    expect(screen.queryByLabelText("本文を編集")).toBeNull();
 
     await act(() => vi.advanceTimersByTimeAsync(3000));
 
@@ -327,7 +326,7 @@ describe("CaptureDetailEditor polling", () => {
     );
 
     expect(screen.getByText("記録に失敗")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "もう一度整える" }));
+    fireEvent.click(screen.getByRole("button", { name: "もう一度記録する" }));
     await act(async () => {
       await Promise.resolve();
     });
