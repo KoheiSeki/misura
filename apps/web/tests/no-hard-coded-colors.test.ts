@@ -2,8 +2,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// 色の直書きを許す場所。manifest は CSS の変数を読めず、global-error はレイアウトが使えない
-const ALLOWED = new Set(["app/manifest.ts", "app/global-error.tsx"]);
+// 色の直書きを許す場所。manifest は CSS の変数を読めない
+const ALLOWED = new Set(["app/manifest.ts"]);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

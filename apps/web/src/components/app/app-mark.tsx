@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 type AppMarkProps = {
   size?: number;
@@ -20,6 +20,22 @@ const TICKS: readonly (readonly [number, number, number, number])[] = [
   [79.6, 45.3, 88.5, 43.9],
   [78.5, 59.3, 87.1, 62.1],
   [71.2, 71.2, 81.8, 81.8],
+];
+
+// 読み込み中の動きで、目盛りごとに開始をずらす値(`--i`)を、Tailwind のクラスで付ける。
+// クラス名は、Tailwind が、ソースの文字列から拾うので、組み立てずに、全部書いておく
+const TICK_INDEX_CLASSES: readonly string[] = [
+  "[--i:0]",
+  "[--i:1]",
+  "[--i:2]",
+  "[--i:3]",
+  "[--i:4]",
+  "[--i:5]",
+  "[--i:6]",
+  "[--i:7]",
+  "[--i:8]",
+  "[--i:9]",
+  "[--i:10]",
 ];
 
 // 上の 1 本(6 番目)だけ、太く、不透明にする
@@ -62,8 +78,11 @@ export function AppMark({
               y2={y2}
               strokeWidth={isTop ? 6 : 4.5}
               strokeOpacity={isTop ? undefined : 0.8}
-              className={loading ? "loading-tick" : undefined}
-              style={loading ? ({ "--i": index } as CSSProperties) : undefined}
+              className={
+                loading
+                  ? `loading-tick ${TICK_INDEX_CLASSES[index]}`
+                  : undefined
+              }
             />
           );
         })}

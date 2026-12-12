@@ -15,8 +15,11 @@ describe("AppMark while loading", () => {
   it("marks every tick so one dark tick can travel round them", () => {
     const html = renderToStaticMarkup(<AppMark loading />);
 
-    expect(html.match(/class="loading-tick"/g)).toHaveLength(11);
-    expect(html).toContain("--i:10");
+    expect(html.match(/loading-tick/g)).toHaveLength(11);
+    // 目盛りごとの開始のずれは、inline style ではなく、Tailwind のクラスで付ける
+    expect(html).toContain("[--i:0]");
+    expect(html).toContain("[--i:10]");
+    expect(html).not.toContain("style=");
   });
 
   it("stays still when it is not loading", () => {
