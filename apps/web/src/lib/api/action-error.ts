@@ -21,12 +21,16 @@ export function toActionErrorState<TFieldErrors = never>(
     redirect("/login");
   }
   const presentation = presentApiClientError(error);
+  if (presentation === null) {
+    // 利用者が止めた操作。メッセージは出さない(空の文は、画面に何も出さない)
+    return { status: "error", message: "" };
+  }
   const fieldErrors = mapFieldErrors?.(presentation);
   return {
     status: "error",
     message: presentation.requestId
-      ? `${presentation.detail}（参照 ID: ${presentation.requestId}）`
-      : presentation.detail,
+      ? `${presentation.message}（参照 ID: ${presentation.requestId}）`
+      : presentation.message,
     ...(fieldErrors ? { fieldErrors } : {}),
   };
 }

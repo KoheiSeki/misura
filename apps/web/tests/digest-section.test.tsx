@@ -7,7 +7,10 @@ const { listDigestReportsFromApiMock, redirectMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/navigation", () => ({ redirect: redirectMock }));
+vi.mock("next/navigation", () => ({
+  redirect: redirectMock,
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 vi.mock("@/lib/api/digest", () => ({
   listDigestReportsFromApi: listDigestReportsFromApiMock,
 }));

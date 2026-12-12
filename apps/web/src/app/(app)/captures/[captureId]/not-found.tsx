@@ -1,26 +1,26 @@
 import Link from "next/link";
 
+import { AppMark } from "@/components/app/app-mark";
+import { ROUTES } from "@/lib/routes";
+
+/**
+ * 記録が見つからないときの表示。マーク、1 文、記録の一覧へ戻るリンクだけを置く。
+ *
+ * 削除された記録を開いたときの戻り先は、今日ではなく、記録の一覧にする。
+ */
 export default function CaptureNotFound() {
   return (
-    <main className="mx-auto flex min-h-[calc(100svh-3.5rem)] w-full max-w-2xl items-center px-5 py-12 sm:px-8">
-      <div className="w-full py-12 text-center">
-        <span
-          aria-hidden="true"
-          className="mx-auto mb-5 block size-2.5 rounded-full bg-primary ring-4 ring-soft"
-        />
-        <h1 className="text-[1.65rem] font-medium tracking-[0.04em] text-ink [font-family:var(--font-capture-display),serif]">
-          記録が見つかりません
-        </h1>
-        <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-dusk">
-          削除されたか、表示できない記録です。一覧から別の記録を選んでください。
-        </p>
+    <div className="grid min-h-[60svh] place-items-center px-5">
+      <div className="grid justify-items-center gap-4 text-center">
+        <AppMark size={48} />
+        <p className="text-[15px] text-ink">記録が見つかりません</p>
         <Link
-          href="/captures"
-          className="mt-7 inline-flex h-11 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-white no-underline outline-none transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-primary"
+          href={ROUTES.captures}
+          className="text-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-primary"
         >
-          一覧へ戻る
+          記録へ戻る
         </Link>
       </div>
-    </main>
+    </div>
   );
 }

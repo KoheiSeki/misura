@@ -21,10 +21,11 @@ describe("auth failure contract (Web consumer)", () => {
       message: "Authentication is required.",
     });
 
-    expect(fromApi.title).toBe("認証に失敗しました");
-    expect(fromClient.title).toBe("ログインが必要です");
-    expect(fromApi.requestId).toBe("req-unauthorized-1");
-    expect(fromClient.requestId).toBeUndefined();
+    expect(fromApi?.message).toBe("ログインの有効期限が切れました");
+    expect(fromClient?.message).toBe("ログインが必要です");
+    // 参照 ID は、サーバー側の障害のときだけ。401 には付けない
+    expect(fromApi?.requestId).toBeUndefined();
+    expect(fromClient?.requestId).toBeUndefined();
   });
 
   it("normalizes generated client 401 problems as kind problem, not unauthenticated", () => {
@@ -55,14 +56,12 @@ describe("auth failure contract (Web consumer)", () => {
     expect(
       presentApiClientError({ kind: "problem", problem: internalError }),
     ).toMatchObject({
-      title: "サーバーで問題が発生しました",
+      message: "問題が発生しました。もう一度お試しください",
       requestId: "req-internal-1",
     });
     expect(
-      presentApiClientError({ kind: "problem", problem: internalError }).detail,
-    ).not.toBe("An unexpected error occurred.");
-    expect(
-      presentApiClientError({ kind: "problem", problem: internalError }).title,
-    ).not.toBe("認証に失敗しました");
+      presentApiClientError({ kind: "problem", problem: internalError })
+        ?.message,
+    ).not.toBe("ログインの有効期限が切れました");
   });
 });

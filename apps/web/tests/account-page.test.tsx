@@ -13,7 +13,10 @@ vi.mock("next/font/google", () => ({
   Noto_Sans_JP: () => ({ variable: "--font-capture-body" }),
   Shippori_Mincho: () => ({ variable: "--font-capture-display" }),
 }));
-vi.mock("next/navigation", () => ({ redirect: redirectMock }));
+vi.mock("next/navigation", () => ({
+  redirect: redirectMock,
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 vi.mock("@/lib/auth/server", () => ({ createClient: createClientMock }));
 vi.mock("@/lib/api/server", () => ({
   getCurrentUserFromApi: getCurrentUserMock,
@@ -116,7 +119,7 @@ describe("AccountPage", () => {
 
     const html = renderToStaticMarkup(await AccountPage());
 
-    expect(html).toContain("認証に失敗しました");
+    expect(html).toContain("ログインの有効期限が切れました");
     expect(redirectMock).not.toHaveBeenCalled();
   });
 
@@ -137,7 +140,7 @@ describe("AccountPage", () => {
 
     const html = renderToStaticMarkup(await AccountPage());
 
-    expect(html).toContain("サーバーで問題が発生しました");
+    expect(html).toContain("問題が発生しました");
     expect(redirectMock).not.toHaveBeenCalled();
   });
 

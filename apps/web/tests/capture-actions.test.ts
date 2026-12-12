@@ -131,7 +131,7 @@ describe("createCaptureAction", () => {
       fieldErrors: {
         rawText: "2000文字以内で入力してください。",
       },
-      message: "Request validation failed.（参照 ID: request-422）",
+      message: "入力内容を確認して、もう一度お試しください",
     });
     expect(revalidatePathMock).not.toHaveBeenCalled();
   });
@@ -216,7 +216,7 @@ describe("listCapturesAction", () => {
 
     expect(state).toEqual({
       status: "error",
-      message: "ネットワーク接続を確認して、もう一度お試しください。",
+      message: "通信に失敗しました。接続を確認して、もう一度お試しください",
     });
   });
 
@@ -239,7 +239,7 @@ describe("listCapturesAction", () => {
 
     expect(state).toEqual({
       status: "error",
-      message: "カーソルが不正です。（参照 ID: request-400）",
+      message: "入力内容を確認して、もう一度お試しください",
     });
   });
 
@@ -334,7 +334,7 @@ describe("updateCaptureAction", () => {
       fieldErrors: {
         rawText: "2000文字以内で入力してください。",
       },
-      message: "Request validation failed.（参照 ID: request-422）",
+      message: "入力内容を確認して、もう一度お試しください",
     });
     expect(revalidatePathMock).not.toHaveBeenCalled();
   });
@@ -445,7 +445,7 @@ describe("deleteCaptureAction", () => {
     expect(state).toEqual({
       status: "error",
       message:
-        "処理を完了できませんでした。時間をおいて再度お試しください。改善しない場合は、参照 ID を添えてお問い合わせください。（参照 ID: request-500）",
+        "問題が発生しました。もう一度お試しください（参照 ID: request-500）",
     });
     expect(redirectMock).not.toHaveBeenCalled();
   });
@@ -528,7 +528,7 @@ describe("getCaptureAction", () => {
 
     expect(state).toEqual({
       status: "error",
-      message: "ネットワーク接続を確認して、もう一度お試しください。",
+      message: "通信に失敗しました。接続を確認して、もう一度お試しください",
     });
   });
 
@@ -552,7 +552,7 @@ describe("getCaptureAction", () => {
     expect(notFoundMock).not.toHaveBeenCalled();
     expect(state).toEqual({
       status: "error",
-      message: "The requested capture does not exist.（参照 ID: request-404）",
+      message: "ページが見つかりません",
     });
   });
 
@@ -642,7 +642,7 @@ describe("retryCaptureAction", () => {
     expect(revalidatePathMock).not.toHaveBeenCalled();
     expect(state).toEqual({
       status: "error",
-      message: "Only failed captures can be retried.（参照 ID: request-409）",
+      message: "操作を完了できませんでした。もう一度お試しください",
     });
   });
 
@@ -728,7 +728,7 @@ describe.each([
     expect(revalidatePathMock).not.toHaveBeenCalled();
     expect(state).toEqual({
       status: "error",
-      message: "Capture was not found.（参照 ID: request-404）",
+      message: "ページが見つかりません",
     });
   });
 

@@ -103,8 +103,7 @@ describe("retryDigestReportAction", () => {
     expect(revalidatePathMock).not.toHaveBeenCalled();
     expect(state).toEqual({
       status: "error",
-      message:
-        "The requested digest report does not exist.（参照 ID: request-404）",
+      message: "ページが見つかりません",
     });
   });
 
@@ -160,7 +159,7 @@ describe("getLatestDigestReportAction", () => {
 
     expect(state).toEqual({
       status: "error",
-      message: "ネットワーク接続を確認して、もう一度お試しください。",
+      message: "通信に失敗しました。接続を確認して、もう一度お試しください",
     });
   });
 

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { tabForPath } from "@/lib/routes";
 
 import { AppHeader } from "./app-header";
+import { OfflineBanner } from "./offline-banner";
 import { SidebarView } from "./sidebar";
 import { TabBar } from "./tab-bar";
 
@@ -54,6 +55,7 @@ export function AppShell({ children }: { children: ReactNode }): ReactNode {
         onToggle={toggle}
       />
       <AppHeader />
+      <OfflineBanner />
       <div className="pb-24 lg:pb-8">{children}</div>
       <TabBar />
     </div>

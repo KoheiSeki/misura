@@ -177,13 +177,15 @@ describe("DigestReportCard", () => {
     vi.useFakeTimers();
     getLatestDigestReportActionMock.mockResolvedValue({
       status: "error",
-      message: "ネットワーク接続を確認して、もう一度お試しください。",
+      message: "通信に失敗しました。接続を確認して、もう一度お試しください",
     });
     render(<DigestReportCard report={dailyReport()} />);
 
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(
-      screen.getByText("ネットワーク接続を確認して、もう一度お試しください。"),
+      screen.getByText(
+        "通信に失敗しました。接続を確認して、もう一度お試しください",
+      ),
     ).toBeTruthy();
 
     await act(() => vi.advanceTimersByTimeAsync(6000));
