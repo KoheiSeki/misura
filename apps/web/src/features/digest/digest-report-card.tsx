@@ -251,7 +251,7 @@ function WeeklyReviewBody({
 
   return (
     <div className="py-1">
-      <p className="max-w-[34em] text-[1.0625rem] leading-8 text-ink [font-family:var(--font-capture-display),serif]">
+      <p className="max-w-[34em] text-[1.0625rem] leading-8 text-ink font-heading">
         {content.summary}
       </p>
       <ul

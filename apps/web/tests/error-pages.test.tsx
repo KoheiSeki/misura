@@ -56,6 +56,18 @@ describe("global-error.tsx", () => {
     expect(html).toContain("もう一度読み込む");
     expect(html).not.toContain("再試行");
   });
+
+  it("is styled with Tailwind classes, not inline styles or hex colors", () => {
+    const html = renderToStaticMarkup(
+      <GlobalError error={new Error("x")} reset={vi.fn()} />,
+    );
+
+    expect(html).not.toContain("style=");
+    expect(html).not.toMatch(/#[0-9a-fA-F]{6}/);
+    expect(html).toContain("bg-field");
+    expect(html).toContain("text-ink");
+    expect(html).toContain("text-primary");
+  });
 });
 
 describe("loading skeletons", () => {

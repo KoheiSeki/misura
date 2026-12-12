@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 type AppMarkProps = {
   size?: number;
@@ -22,6 +22,28 @@ const TICKS: readonly (readonly [number, number, number, number])[] = [
   [71.2, 71.2, 81.8, 81.8],
 ];
 
+// 読み込み中の動きで、目盛りごとに開始をずらす値(`--i`)を、Tailwind のクラスで付ける。
+// クラス名は、Tailwind が、ソースの文字列から拾うので、組み立てずに、全部書いておく
+const TICK_INDEX_CLASSES: readonly string[] = [
+  "[--i:0]",
+  "[--i:1]",
+  "[--i:2]",
+  "[--i:3]",
+  "[--i:4]",
+  "[--i:5]",
+  "[--i:6]",
+  "[--i:7]",
+  "[--i:8]",
+  "[--i:9]",
+  "[--i:10]",
+];
+
+// 読み込み中の目盛り。動き(`animate-loading-tick`、globals.css のテーマ)は、薄い状態(0.2)から
+// 始まり、目盛りごとの開始のずれ(`--i` x 0.13 秒)をつける。動きを減らす設定のときは、
+// 止めて、濃い状態(1)にする。クラスは、Tailwind がソースの文字列から拾うので、全部書いておく
+const LOADING_TICK_CLASSES =
+  "animate-loading-tick [stroke-opacity:0.2] [animation-delay:calc(var(--i)*0.13s)] motion-reduce:animate-none motion-reduce:[stroke-opacity:1]";
+
 // 上の 1 本(6 番目)だけ、太く、不透明にする
 const TOP_TICK_INDEX = 5;
 
@@ -31,8 +53,8 @@ const TOP_TICK_INDEX = 5;
  * アプリのアイコンと同じ図にして、ヘッダーの地に直接置く。装飾なので、
  * スクリーンリーダーには読ませない(名前は、隣の文字が伝える)。
  *
- * `loading` のときは、全部の目盛りに `loading-tick` を付ける。動きは、globals.css の
- * `@keyframes loading-tick` が決める(目盛りごとに、`--i` で開始をずらす)。
+ * `loading` のときは、全部の目盛りに、読み込み中の動きのクラスを付ける。動きは、globals.css の
+ * テーマ(`--animate-loading-tick`)が決める(目盛りごとに、`--i` で開始をずらす)。
  *
  * @param props.size - 辺の長さ(px)。既定は 28。
  * @param props.loading - 読み込み中の動きにするか。既定は止めたまま。
@@ -62,8 +84,11 @@ export function AppMark({
               y2={y2}
               strokeWidth={isTop ? 6 : 4.5}
               strokeOpacity={isTop ? undefined : 0.8}
-              className={loading ? "loading-tick" : undefined}
-              style={loading ? ({ "--i": index } as CSSProperties) : undefined}
+              className={
+                loading
+                  ? `${LOADING_TICK_CLASSES} ${TICK_INDEX_CLASSES[index]}`
+                  : undefined
+              }
             />
           );
         })}

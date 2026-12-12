@@ -15,21 +15,27 @@ describe("AppMark while loading", () => {
   it("marks every tick so one dark tick can travel round them", () => {
     const html = renderToStaticMarkup(<AppMark loading />);
 
-    expect(html.match(/class="loading-tick"/g)).toHaveLength(11);
-    expect(html).toContain("--i:10");
+    expect(html.match(/animate-loading-tick/g)).toHaveLength(11);
+    // 動きを減らす設定のときは、動きを止める(Tailwind の variant で付ける)
+    expect(html.match(/motion-reduce:animate-none/g)).toHaveLength(11);
+    // 目盛りごとの開始のずれは、inline style ではなく、Tailwind のクラスで付ける
+    expect(html).toContain("[--i:0]");
+    expect(html).toContain("[--i:10]");
+    expect(html).not.toContain("style=");
   });
 
   it("stays still when it is not loading", () => {
-    expect(renderToStaticMarkup(<AppMark />)).not.toContain("loading-tick");
+    expect(renderToStaticMarkup(<AppMark />)).not.toContain("animate-");
   });
 });
 
 describe("loading animation", () => {
-  it("is defined in the stylesheet and stops for reduced motion", () => {
+  it("is a Tailwind theme animation, with no hand-written class or media query", () => {
+    expect(css).toContain("--animate-loading-tick:");
     expect(css).toContain("@keyframes loading-tick");
-    expect(css).toMatch(
-      /prefers-reduced-motion:\s*reduce\)\s*{[^}]*\.loading-tick/s,
-    );
+    // 手書きのクラスと、手書きの media query は置かない
+    expect(css).not.toMatch(/^\.loading-tick/m);
+    expect(css).not.toContain("@media");
   });
 });
 
@@ -39,7 +45,7 @@ describe("LoadingScreen", () => {
 
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain("loading-tick");
+    expect(html).toContain("animate-loading-tick");
     expect(html).toContain("読み込み中");
     expect(html).not.toContain("読み込み中…");
     expect(html).toContain("place-items-center");
@@ -48,7 +54,7 @@ describe("LoadingScreen", () => {
   it("is what the root loading route shows", () => {
     const html = renderToStaticMarkup(<Loading />);
 
-    expect(html).toContain("loading-tick");
+    expect(html).toContain("animate-loading-tick");
     expect(html).not.toContain("読み込み中…");
   });
 });
