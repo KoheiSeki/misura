@@ -57,8 +57,12 @@ describe("CaptureDetailPage", () => {
     expect(html).toContain("10月4日 18:30");
     expect(html).toContain("牛乳を買う");
     expect(html).toContain("記録中");
-    expect(html).toContain("保存する");
-    expect(html).toContain("削除する");
+    // 書き換えられる状態(まだ処理が始まっていない)なので、編集のアイコンが出る
+    expect(html).toContain('aria-label="本文を編集"');
+    expect(html).toContain('href="/captures"');
+    expect(html).toContain("削除");
+    expect(html).not.toContain("保存する");
+    expect(html).not.toContain("削除する");
   });
 
   it("shows the done label and the undo button when the scenario is done", async () => {
@@ -87,8 +91,12 @@ describe("CaptureDetailPage", () => {
       }),
     );
 
-    expect(html).toContain("完了済み");
-    expect(html).toContain("未完了に戻す");
+    expect(html).toContain("完了");
+    expect(html).toContain("取り消す");
+    expect(html).not.toContain("完了済み");
+    expect(html).not.toContain("未完了に戻す");
+    // 完了した記録は、API が書き換えを許さないので、編集のアイコンを出さない
+    expect(html).not.toContain('aria-label="本文を編集"');
   });
 
   it("does not show the undo button while the scenario is not done", async () => {
@@ -117,8 +125,9 @@ describe("CaptureDetailPage", () => {
       }),
     );
 
-    expect(html).not.toContain("完了済み");
-    expect(html).not.toContain("未完了に戻す");
+    expect(html).not.toContain("取り消す");
+    expect(html).toContain("ピックアップ");
+    expect(html).toContain("追加する");
   });
 
   it("renders the not-found boundary for a missing capture", async () => {

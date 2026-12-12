@@ -1,8 +1,13 @@
 import type { ComponentProps, ReactNode } from "react";
+import { CircleAlert, Pencil, Sun } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { BackLink } from "@/components/app/back-link";
+import { NavRow } from "@/components/app/nav-row";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ROUTES } from "@/lib/routes";
+
+type ButtonProps = Omit<ComponentProps<"button">, "children">;
 
 type CaptureDetailEditorViewProps = {
   defaultValue: string;
@@ -14,16 +19,21 @@ type CaptureDetailEditorViewProps = {
   pollingError?: string;
   retryError?: string;
   updateFormProps?: Omit<ComponentProps<"form">, "children">;
-  deleteButtonProps?: Omit<ComponentProps<typeof Button>, "children">;
-  pollingRetryButtonProps?: Omit<ComponentProps<typeof Button>, "children">;
-  retryButtonProps?: Omit<ComponentProps<typeof Button>, "children">;
-  acceptButtonProps?: Omit<ComponentProps<typeof Button>, "children">;
-  undoDoneButtonProps?: Omit<ComponentProps<typeof Button>, "children">;
+  editButtonProps?: ButtonProps;
+  closeEditButtonProps?: ButtonProps;
+  deleteButtonProps?: ButtonProps;
+  pollingRetryButtonProps?: ButtonProps;
+  retryButtonProps?: ButtonProps;
+  acceptButtonProps?: ButtonProps;
+  undoDoneButtonProps?: ButtonProps;
   clarificationText?: string | null;
   scenarioSummary?: string;
   scenarioAccepted?: boolean;
   scenarioDone?: boolean;
-  editingDisabled?: boolean;
+  /** 本文を書き換えられる状態か。false のときは、編集のアイコンを出さない。 */
+  editable?: boolean;
+  /** 本文を、入力欄にして書き換えている最中か。 */
+  editing?: boolean;
   updatePending?: boolean;
   deletePending?: boolean;
   retryPending?: boolean;
@@ -33,6 +43,49 @@ type CaptureDetailEditorViewProps = {
   undoDoneError?: string;
 };
 
+const TEXT_BUTTON =
+  "text-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50";
+
+function InlineError({
+  id,
+  children,
+}: {
+  id?: string;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <p
+      id={id}
+      role="alert"
+      className="flex items-start gap-2 text-sm leading-6 text-ink"
+    >
+      <CircleAlert
+        size={18}
+        strokeWidth={1.5}
+        aria-hidden="true"
+        className="mt-0.5 shrink-0 text-primary"
+      />
+      {children}
+    </p>
+  );
+}
+
+function SectionHeading({ children }: { children: ReactNode }): ReactNode {
+  return (
+    <h2 className="border-b border-thread pb-2 font-heading text-lg leading-none">
+      {children}
+    </h2>
+  );
+}
+
+/**
+ * 記録の詳細の画面。戻る、日時、状態、本文、ピックアップ、反映先、削除の順に並べる。
+ *
+ * 本文は、四角い枠を付けずに文として出し、書き換えられる状態のときだけ、右に編集の
+ * アイコンを置く。押すと、その場で入力欄になり、「閉じる」と「保存」を出す。
+ * 完了した記録は、API が書き換えを許さないので、アイコンを出さない。
+ * 削除は、内容のすぐ下に、控えめな文字で置く(確認は、呼び出し側のモーダルが行う)。
+ */
 export function CaptureDetailEditorView({
   defaultValue,
   timeLabel,
@@ -43,6 +96,8 @@ export function CaptureDetailEditorView({
   pollingError,
   retryError,
   updateFormProps,
+  editButtonProps,
+  closeEditButtonProps,
   deleteButtonProps,
   pollingRetryButtonProps,
   retryButtonProps,
@@ -52,7 +107,8 @@ export function CaptureDetailEditorView({
   scenarioSummary,
   scenarioAccepted = false,
   scenarioDone = false,
-  editingDisabled = false,
+  editable = false,
+  editing = false,
   updatePending = false,
   deletePending = false,
   retryPending = false,
@@ -65,166 +121,184 @@ export function CaptureDetailEditorView({
   const deleteErrorId = errorMessage
     ? "capture-detail-delete-error"
     : undefined;
+  const supplement = editing ? "保存すると、記録し直す" : statusMessage;
 
   return (
-    <article className="px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-8 sm:px-8">
-      <p className="mb-6 text-[1.35rem] font-medium leading-none tracking-[0.03em] text-ink tabular-nums [font-family:var(--font-capture-display),serif]">
+    <article className="px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-4 sm:px-8">
+      <BackLink href={ROUTES.captures} label="記録" />
+      <p className="mt-6 font-heading text-[22px] leading-none tracking-[0.03em] tabular-nums text-ink">
         {timeLabel}
       </p>
 
-      {statusMessage ? (
-        <p className="mb-4 text-sm text-dusk" aria-live="polite">
-          {statusMessage}
+      {supplement ? (
+        <p
+          className={`mt-3 text-[13px] ${
+            !editing && retryButtonProps ? "text-dusk" : "text-primary"
+          }`}
+          aria-live="polite"
+        >
+          {supplement}
         </p>
       ) : null}
 
       {pollingError ? (
-        <div className="mb-4">
-          <p
-            id="capture-detail-polling-error"
-            className="text-sm text-destructive"
-            role="alert"
-          >
+        <div className="mt-4">
+          <InlineError id="capture-detail-polling-error">
             {pollingError}
-          </p>
-          <Button
+          </InlineError>
+          <button
             {...pollingRetryButtonProps}
             type="button"
-            variant="ghost"
             aria-describedby="capture-detail-polling-error"
-            className="mt-1 px-0 text-primary"
+            className={`mt-1 pl-[26px] ${TEXT_BUTTON}`}
           >
             もう一度確認
-          </Button>
+          </button>
         </div>
       ) : null}
 
       {retryButtonProps ? (
-        <div className="mb-4">
-          {retryError ? (
-            <p className="mb-2 text-sm text-destructive" role="alert">
-              {retryError}
-            </p>
-          ) : null}
-          <Button
+        <div className="mt-4">
+          {retryError ? <InlineError>{retryError}</InlineError> : null}
+          <button
             {...retryButtonProps}
             type="button"
-            variant="outline"
             disabled={retryPending}
-            className="h-10 rounded-full border-line bg-leaf px-5 text-primary"
+            className={`${retryError ? "mt-1 pl-[26px]" : ""} ${TEXT_BUTTON}`}
           >
-            {retryPending ? "開始しています" : "もう一度整える"}
-          </Button>
+            {retryPending ? "開始しています" : "もう一度記録する"}
+          </button>
         </div>
       ) : null}
 
-      <form className="grid gap-3" {...updateFormProps}>
-        <Label htmlFor="capture-detail-raw-text" className="sr-only">
-          記録の本文
-        </Label>
-        <Textarea
-          id="capture-detail-raw-text"
-          name="rawText"
-          defaultValue={defaultValue}
-          maxLength={2000}
-          rows={8}
-          disabled={editingDisabled}
-          aria-describedby={errorId}
-          aria-invalid={fieldError ? true : undefined}
-          className="min-h-56 resize-y rounded-xl border-line bg-leaf px-4 py-4 text-[1.0625rem] leading-[1.7] text-ink focus-visible:border-primary focus-visible:ring-primary/20"
-        />
-
-        {fieldError ? (
-          <p
-            id={errorId}
-            className="text-sm leading-5 text-destructive"
-            role="alert"
-          >
-            {fieldError}
+      {editing ? (
+        <form className="mt-6 grid gap-3" {...updateFormProps}>
+          <Label htmlFor="capture-detail-raw-text" className="sr-only">
+            記録の本文
+          </Label>
+          <Textarea
+            id="capture-detail-raw-text"
+            name="rawText"
+            defaultValue={defaultValue}
+            maxLength={2000}
+            rows={8}
+            aria-describedby={errorId}
+            aria-invalid={fieldError ? true : undefined}
+            className="min-h-56 resize-y rounded-xl border-line bg-leaf px-4 py-4 text-[17px] leading-[1.85] text-ink shadow-none focus-visible:border-primary focus-visible:ring-primary/20 aria-invalid:border-ink aria-invalid:ring-ink/20"
+          />
+          {fieldError ? (
+            <InlineError id={errorId}>{fieldError}</InlineError>
+          ) : null}
+          <div className="flex justify-end gap-4">
+            <button
+              {...closeEditButtonProps}
+              type="button"
+              className="text-sm text-dusk outline-none hover:text-ink focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              閉じる
+            </button>
+            <button
+              type="submit"
+              disabled={updatePending}
+              className={`font-medium ${TEXT_BUTTON}`}
+            >
+              {updatePending ? "保存しています" : "保存"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="mt-6 flex items-start justify-between gap-3">
+          <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-ink">
+            {defaultValue}
           </p>
-        ) : null}
+          {editable ? (
+            <button
+              {...editButtonProps}
+              type="button"
+              aria-label="本文を編集"
+              className="mt-1 shrink-0 text-primary outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <Pencil size={20} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      )}
 
-        {message ? <div className="text-sm text-dusk">{message}</div> : null}
+      {message ? <div className="mt-3 text-sm text-dusk">{message}</div> : null}
 
-        {clarificationText ? (
-          <p className="text-sm leading-6 text-dusk">{clarificationText}</p>
-        ) : scenarioSummary ? (
-          <div>
-            <p className="text-sm leading-6 text-dusk">{scenarioSummary}</p>
+      {clarificationText ? (
+        <p className="mt-8 text-sm leading-6 text-dusk">{clarificationText}</p>
+      ) : scenarioSummary ? (
+        <section className="mt-8">
+          <SectionHeading>ピックアップ</SectionHeading>
+          <div
+            className={`mt-4 grid gap-2 rounded-xl p-4 ${
+              scenarioAccepted ? "" : "border border-dashed border-line"
+            }`}
+          >
+            <p className="font-heading text-[17px] leading-7 text-ink">
+              {scenarioSummary}
+            </p>
             {scenarioAccepted ? (
-              <p className="mt-2 text-sm leading-6 text-dusk">追加しました</p>
-            ) : null}
-            {acceptButtonProps ? (
-              <>
-                {acceptError ? (
-                  <p className="mt-2 text-sm text-destructive" role="alert">
-                    {acceptError}
-                  </p>
-                ) : null}
-                <Button
-                  {...acceptButtonProps}
-                  type="button"
-                  variant="outline"
-                  disabled={acceptPending}
-                  className="mt-3 h-10 rounded-full border-line bg-leaf px-5 text-primary"
-                >
-                  {acceptPending ? "追加しています" : "追加する"}
-                </Button>
-              </>
+              <p className="text-[13px] text-dusk">追加しました</p>
             ) : null}
             {scenarioDone ? (
-              <p className="mt-2 text-sm leading-6 text-dusk">完了済み</p>
+              <p className="text-[13px] text-dusk">完了</p>
+            ) : null}
+            {acceptButtonProps ? (
+              <div>
+                {acceptError ? <InlineError>{acceptError}</InlineError> : null}
+                <button
+                  {...acceptButtonProps}
+                  type="button"
+                  disabled={acceptPending}
+                  className={`mt-1 ${TEXT_BUTTON}`}
+                >
+                  {acceptPending ? "追加しています" : "追加する"}
+                </button>
+              </div>
             ) : null}
             {scenarioDone && undoDoneButtonProps ? (
-              <>
+              <div>
                 {undoDoneError ? (
-                  <p className="mt-2 text-sm text-destructive" role="alert">
-                    {undoDoneError}
-                  </p>
+                  <InlineError>{undoDoneError}</InlineError>
                 ) : null}
-                <Button
+                <button
                   {...undoDoneButtonProps}
                   type="button"
-                  variant="outline"
                   disabled={undoDonePending}
-                  className="mt-3 h-10 rounded-full border-line bg-leaf px-5 text-primary"
+                  className={`mt-1 ${TEXT_BUTTON}`}
                 >
-                  {undoDonePending ? "戻しています" : "未完了に戻す"}
-                </Button>
-              </>
+                  {undoDonePending ? "取り消しています" : "取り消す"}
+                </button>
+              </div>
             ) : null}
           </div>
-        ) : null}
+        </section>
+      ) : null}
 
-        <Button
-          type="submit"
-          disabled={updatePending || editingDisabled}
-          className="h-11 rounded-2xl bg-primary font-sans text-base font-semibold text-white hover:bg-primary/90"
-        >
-          {updatePending ? "保存しています" : "保存する"}
-        </Button>
-      </form>
+      {scenarioAccepted && !clarificationText ? (
+        <section className="mt-8">
+          <SectionHeading>反映先</SectionHeading>
+          <NavRow label="今日" icon={Sun} href={ROUTES.today} />
+        </section>
+      ) : null}
 
-      <div className="mt-10 border-t border-thread pt-5">
+      <div className="mt-[26px]">
         {errorMessage ? (
-          <p
-            id={deleteErrorId}
-            className="mb-3 text-sm leading-5 text-destructive"
-            role="alert"
-          >
-            {errorMessage}
-          </p>
+          <div className="mb-3">
+            <InlineError id={deleteErrorId}>{errorMessage}</InlineError>
+          </div>
         ) : null}
-        <Button
+        <button
           {...deleteButtonProps}
           type="button"
-          variant="destructive"
           disabled={deletePending}
           aria-describedby={deleteErrorId}
-          className="h-11 w-full rounded-2xl border border-line bg-transparent font-sans text-base font-semibold text-dusk hover:bg-soft"
+          className="text-sm text-dusk underline-offset-4 outline-none hover:text-ink hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
         >
-          {deletePending ? "削除しています" : "削除する"}
-        </Button>
+          {deletePending ? "削除しています" : "削除"}
+        </button>
       </div>
     </article>
   );
