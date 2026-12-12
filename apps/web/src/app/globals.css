@@ -14,6 +14,20 @@
   --color-primary: #2860c0;
   --color-line: #7c93b8;
   --color-edge: #9fb4d3;
+
+  /* 読み込み中のマーク。濃い 1 本が、目盛りを渡り、薄い尾が残る。1 周は、目盛り 11 本 x 0.13 秒。
+     目盛りごとに開始をずらして(`animation-delay`)、つなぎ目なく回す。クラスは `animate-loading-tick` */
+  --animate-loading-tick: loading-tick 1.43s linear infinite;
+
+  @keyframes loading-tick {
+    0% {
+      stroke-opacity: 1;
+    }
+    35%,
+    100% {
+      stroke-opacity: 0.2;
+    }
+  }
 }
 
 @layer base {
@@ -35,31 +49,6 @@
   }
   * {
     @apply border-border outline-ring/50;
-  }
-}
-
-/* 読み込み中のマーク。濃い 1 本が、目盛りを渡り、薄い尾が残る。
-   1 周は、目盛り 11 本 x 0.13 秒。開始を目盛りごとにずらして、つなぎ目なく回す */
-@keyframes loading-tick {
-  0% {
-    stroke-opacity: 1;
-  }
-  35%,
-  100% {
-    stroke-opacity: 0.2;
-  }
-}
-
-.loading-tick {
-  stroke-opacity: 0.2;
-  animation: loading-tick 1.43s linear infinite;
-  animation-delay: calc(var(--i) * 0.13s);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .loading-tick {
-    animation: none;
-    stroke-opacity: 1;
   }
 }
 
