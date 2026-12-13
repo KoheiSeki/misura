@@ -88,7 +88,7 @@ uv run --project apps/api pytest apps/api/tests/test_eval_keyword_methods.py -rs
 
 1. `database_url`(`postgresql+asyncpg://...`)の接続先に、`eval_pgroonga_<ランダム>` のデータベースを作る(`create database` は、トランザクションの外で実行する。`AUTOCOMMIT`)
 2. そのデータベースに接続し、`create extension pgroonga`、表(`capture_id uuid primary key, body text`)、文書の挿入、`create index ... using pgroonga (body)` を行う
-3. `rank(query)`: 質問を**空白で区切った語**にする(空白だけ、空なら `[]`)。語が 1 つなら `body &@ :term`、2 つ以上なら `body &@| :terms`(配列)。**値は、すべてバインド変数で渡す**(引用符や括弧で、SQL や検索の構文を壊さない)。並びは、`pgroonga_score(tableoid, ctid)` の降順、同点は `capture_id` の昇順
+3. `rank(query)`: 質問を**空白で区切った語**にする(空白だけ、空なら `[]`)。語の数に関係なく、`body &@| cast(:terms as text[])`(配列。1 つの語も配列にする。実機で、語が 1 つのとき、`&@ '語'` と、当たる行が同じことを確認した。点は、1 つの語のときだけ倍になるが、同じ質問の中の比較なので、並びは変わらない)。**値は、すべてバインド変数で渡す**(引用符や括弧で、SQL や検索の構文を壊さない)。並びは、`pgroonga_score(tableoid, ctid)` の降順、同点は `capture_id` の昇順
 4. 抜けるとき(正常でも、例外でも)、接続を閉じ、`drop database ... with (force)` で、データベースを削除する
 5. 2 つを同時に開いても、別のデータベースになる(名前にランダムを含める)
 

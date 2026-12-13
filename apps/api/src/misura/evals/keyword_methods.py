@@ -1,7 +1,15 @@
 import importlib
 import unicodedata
-from functools import cache
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
+from functools import cache, partial
 from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+from sqlalchemy import URL, make_url, text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from misura.modules.captures.search import SearchDocument
 
 if TYPE_CHECKING:
     from sudachipy import Tokenizer as SudachiTokenizer
@@ -10,6 +18,8 @@ KEYWORD_METHODS: tuple[str, ...] = ("tfidf", "pgroonga", "sudachi")
 
 _SUDACHI_MODULES = ("sudachipy", "sudachidict_core")
 _DROPPED_PARTS_OF_SPEECH = frozenset({"助詞", "助動詞", "記号", "補助記号", "空白"})
+
+KeywordRanker = Callable[[str], Awaitable[list[UUID]]]
 
 
 class SudachiUnavailableError(RuntimeError):
@@ -83,6 +93,79 @@ def require_sudachi() -> None:
             ) from error
 
 
+@asynccontextmanager
+async def open_pgroonga_keyword_ranker(
+    database_url: str, documents: Sequence[SearchDocument]
+) -> AsyncIterator[KeywordRanker]:
+    """文書を使い捨てのデータベースに入れ、pgroonga で keyword 検索するランカーを返す(C の方式)。
+
+    評価のためだけに使う。pgroonga の拡張は、スキーマではなく、データベース単位で有効に
+    なる。開発用のデータベースに、拡張と表を残さないため、`eval_pgroonga_<ランダム>` という
+    名前のデータベースを新しく作り、そこで、拡張、表、索引を作る。使い終わったら、
+    正常でも例外でも、データベースごと削除する。名前にランダムを含めるので、同時に 2 つ
+    開いても、衝突しない。
+
+    ランカーは、質問を空白(全角を含む)で区切った語にして、そのどれかを含む行を探す(`&@|`)。
+    語が 1 つのときも、同じ。語は、完全一致ではなく、本文に含まれる連なりとして探し、それぞれの
+    語は、句として扱う(「歯医者の」は、「明日の10時に歯医者」に当たらない)。分け方と正規化は、
+    pgroonga の既定(2 つ組)のままで、設定を変えない。このため、字が重なるだけの別の語にも
+    当たる(「京都」は「東京都」に当たり、「医者」は「歯医者」に当たる)。
+    並びは、一致した語の数(`pgroonga_score`)の降順で、同点は `capture_id` の昇順。
+    質問は、すべてバインド変数で渡すので、引用符や括弧を含んでも、SQL と検索の構文を壊さない。
+
+    Args:
+        database_url: 開発用のデータベースの URL(`postgresql+asyncpg://...`)。データベースを
+            作る権限と、拡張を作る権限が要る(ローカルの Supabase の `postgres` で足りる)。
+            同じサーバーに、使い捨てのデータベースを作る。この URL のデータベースは、変えない。
+        documents: 検索の対象にする文書。使うのは、`capture_id` と `text` だけ。
+
+    Yields:
+        質問から `capture_id` を、順位の高い順に返す関数。空白だけの質問と、見つからない質問は、
+        空のリストを返す。
+
+    Raises:
+        OSError: データベースに接続できないとき。
+        sqlalchemy.exc.DBAPIError: データベースか拡張を作れないとき。pgroonga が使えない
+            データベースも、ここに含まれる。
+    """
+
+    async with _scratch_database(database_url) as scratch_url:
+        scratch_engine = create_async_engine(scratch_url)
+        try:
+            async with scratch_engine.begin() as connection:
+                await connection.execute(text("create extension pgroonga"))
+                await connection.execute(
+                    text("create table docs (capture_id uuid primary key, body text)")
+                )
+                if documents:
+                    await connection.execute(
+                        text("insert into docs (capture_id, body) values (:capture_id, :text)"),
+                        [{"capture_id": doc.capture_id, "text": doc.text} for doc in documents],
+                    )
+                await connection.execute(
+                    text("create index ix_docs_body on docs using pgroonga (body)")
+                )
+            yield partial(_rank_by_pgroonga, scratch_engine)
+        finally:
+            await scratch_engine.dispose()
+
+
+@asynccontextmanager
+async def _scratch_database(database_url: str) -> AsyncIterator[URL]:
+    name = f"eval_pgroonga_{uuid4().hex[:12]}"
+    admin_engine = create_async_engine(database_url, isolation_level="AUTOCOMMIT")
+    try:
+        async with admin_engine.connect() as connection:
+            await connection.execute(text(f'create database "{name}"'))
+        try:
+            yield make_url(database_url).set(database=name)
+        finally:
+            async with admin_engine.connect() as connection:
+                await connection.execute(text(f'drop database if exists "{name}" with (force)'))
+    finally:
+        await admin_engine.dispose()
+
+
 @cache
 def _sudachi_tokenizer() -> SudachiTokenizer:
     """最も短い単位(`SplitMode.A`)で分ける解析器を、1 回だけ作る。"""
@@ -91,3 +174,27 @@ def _sudachi_tokenizer() -> SudachiTokenizer:
     from sudachipy import Dictionary, SplitMode
 
     return Dictionary().tokenizer(SplitMode.A)
+
+
+async def _rank_by_pgroonga(engine: AsyncEngine, query: str) -> list[UUID]:
+    """使い捨てのデータベースで、質問に当たる capture_id を、順位の高い順に返す。"""
+
+    terms = _split_terms(query)
+    if not terms:
+        return []
+
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                "select capture_id from docs where body &@| cast(:terms as text[]) "
+                "order by pgroonga_score(tableoid, ctid) desc, capture_id asc"
+            ),
+            {"terms": terms},
+        )
+        return [row[0] for row in result]
+
+
+def _split_terms(query: str) -> list[str]:
+    """質問を、空白(全角を含む)で区切った語にする。"""
+
+    return query.split()
