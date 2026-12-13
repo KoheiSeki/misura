@@ -3,6 +3,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+
 from misura.evals.keyword_methods import (
     KEYWORD_METHODS,
     SudachiUnavailableError,

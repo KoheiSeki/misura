@@ -10,13 +10,13 @@ from typing import Any, ClassVar, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pytest
-from misura.evals.keyword_methods import KeywordRanker
 
 import misura.evals.__main__ as cli
 from misura.ai.embedding import CAPTURE_EMBED_DIMENSIONS, CAPTURE_EMBED_VERSION, Embedding
 from misura.core.config import get_settings
 from misura.evals.constants import DISPUTED_TAG
 from misura.evals.datasets import SearchDocumentCase, SearchQueryCase
+from misura.evals.keyword_methods import KeywordRanker
 from misura.evals.report import RunMetadata, render_search_markdown
 from misura.evals.search import run_search
 from misura.modules.captures.constants import CAPTURE_SEARCH_MODES

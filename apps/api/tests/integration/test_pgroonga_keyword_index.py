@@ -2,12 +2,12 @@ from collections.abc import Sequence
 from uuid import UUID
 
 import pytest
-from misura.evals.keyword_methods import open_pgroonga_keyword_ranker
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from misura.core.config import get_settings
 from misura.evals.constants import EVAL_USER_ID
+from misura.evals.keyword_methods import open_pgroonga_keyword_ranker
 from misura.modules.captures.constants import CAPTURE_STATUS_COMPLETED
 from misura.modules.captures.search import SearchDocument
 
