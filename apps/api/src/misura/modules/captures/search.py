@@ -155,8 +155,19 @@ def rank_capture_by_keyword(
         if document.user_id == user_id and document.status == CAPTURE_STATUS_COMPLETED
     ]
     corpus: list[list[str]] = [terms for _, terms in candidates]
+    document_frequency_by_term = {
+        term: _document_frequency(term, corpus) for term in set(query_terms)
+    }
     scored = [
-        (capture_id, _tf_idf_score(query_terms, document_terms, corpus))
+        (
+            capture_id,
+            _tf_idf_score(
+                query_terms,
+                document_terms,
+                corpus_size=len(corpus),
+                document_frequency_by_term=document_frequency_by_term,
+            ),
+        )
         for capture_id, document_terms in candidates
     ]
     scored.sort(key=lambda item: (-item[1], item[0]))
@@ -217,21 +228,36 @@ async def rank_captures_by_semantic(
 
 
 def _tf_idf_score(
-    query_terms: list[str], document_terms: list[str], corpus: list[list[str]]
+    query_terms: list[str],
+    document_terms: list[str],
+    *,
+    corpus_size: int,
+    document_frequency_by_term: dict[str, int],
 ) -> float:
     """1 つの本文の、質問に対する TF-IDF の点を返す。
 
     点は、質問の語ごとの「tf x idf」の合計。tf は、その語が本文に出る回数。idf は、
-    `log((1 + 対象の数) / (1 + その語を含む本文の数)) + 1`。末尾の `+ 1` は、全部の本文に
+    `log((1 + corpus_size) / (1 + その語を含む本文の数)) + 1`。末尾の `+ 1` は、全部の本文に
     出る語でも、idf が 0 にならないようにするため。
+
+    「その語を含む本文の数」は、呼び出し側が、検索ごとに、語ごとに 1 回だけ数えて渡す。
+    この関数の中で、本文ごとに数え直すと、全記録を走査する回数が、本文の数だけ増えて、
+    記録の件数の 2 乗の時間がかかるため。
+
+    質問に同じ語が 2 回あるときは、その語の点が、2 回足される。
 
     Args:
         query_terms: 質問を語に分けたもの。
         document_terms: この本文を語に分けたもの。
-        corpus: idf を数える対象。本人の完了した行の、本文を語に分けたもの。
+        corpus_size: idf を数える対象の数。本人の完了した行の件数。
+        document_frequency_by_term: 質問の語ごとの、その語を含む本文の数。
+            `query_terms` の語を、すべて含むこと。
 
     Returns:
         点。本文が空、または質問の語を 1 つも含まないときは 0。
+
+    Raises:
+        KeyError: `document_frequency_by_term` に、質問の語が無いとき。
     """
 
     if not document_terms:
@@ -240,7 +266,7 @@ def _tf_idf_score(
     tf_by_term: dict[str, float] = {term: _term_count(term, document_terms) for term in query_terms}
     score = 0.0
     for term in query_terms:
-        idf = log((1 + len(corpus)) / (1 + _document_frequency(term, corpus))) + 1
+        idf = log((1 + corpus_size) / (1 + document_frequency_by_term[term])) + 1
         score += tf_by_term[term] * idf
 
     return score
