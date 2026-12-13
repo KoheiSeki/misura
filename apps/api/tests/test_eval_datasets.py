@@ -378,3 +378,67 @@ def test_search_dataset_v2_keeps_v1_and_adds_proper_noun_queries() -> None:
     assert len(proper) >= 16
     assert any("unseen" in query.tags for query in proper)
     assert sum(len(query.relevant_doc_ids) >= 2 for query in proper) >= 2
+
+
+_V3_CATEGORIES = frozenset(
+    {
+        "compound",
+        "okurigana",
+        "conjugation",
+        "false-positive",
+        "short-term",
+        "long-vowel",
+        "particle",
+    }
+)
+
+
+def test_search_dataset_v3_keeps_v2_and_adds_tokenization_queries() -> None:
+    v2_corpus, v2_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v2.jsonl",
+        EVALS_DIR / "capture-search-queries-v2.jsonl",
+    )
+    v3_corpus, v3_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v3.jsonl",
+        EVALS_DIR / "capture-search-queries-v3.jsonl",
+    )
+
+    # v2 は、書き換えない。v3 は、その末尾に足したもの
+    assert v3_corpus.cases[: len(v2_corpus.cases)] == v2_corpus.cases
+    assert v3_queries.cases[: len(v2_queries.cases)] == v2_queries.cases
+    assert len(v3_corpus.cases) >= len(v2_corpus.cases) + 16
+
+    added = v3_queries.cases[len(v2_queries.cases) :]
+    assert len(added) >= 20
+    assert all("tokenization" in query.tags for query in added)
+    counts = Counter(tag for query in added for tag in query.tags if tag in _V3_CATEGORIES)
+    # 36 の基準: 7 つの分類を、それぞれ 3 問以上
+    assert set(counts) == _V3_CATEGORIES
+    assert all(count >= 3 for count in counts.values()), counts
+
+
+def test_search_dataset_v3_false_positive_queries_leave_the_look_alikes_out() -> None:
+    # 偽陽性の質問は、字が重なるだけの、別の意味の文書を、正解に入れない
+    corpus, queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v3.jsonl",
+        EVALS_DIR / "capture-search-queries-v3.jsonl",
+    )
+    text_by_id = {case.doc_id: case.text for case in corpus.cases}
+    look_alikes = {
+        "田中さん": "山田中学",
+        "ハム": "ハムスター",
+        "リス": "リスト",
+        "本": "日本語",
+        "米": "米国",
+    }
+
+    checked = 0
+    for query in queries.cases:
+        look_alike = look_alikes.get(query.query)
+        if look_alike is None or "tokenization" not in query.tags:
+            continue
+        checked += 1
+        assert any(look_alike in text for text in text_by_id.values()), query.query
+        for doc_id in query.relevant_doc_ids:
+            assert look_alike not in text_by_id[doc_id], (query.query, doc_id)
+    assert checked == len(look_alikes)
