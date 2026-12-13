@@ -35,7 +35,7 @@
 - Produces: `Tokenizer = Callable[[str], list[str]]`
 - Produces: `rank_capture_by_keyword(documents, *, user_id, query, tokenize: Tokenizer = tokenize_text) -> list[UUID]`。`tokenize` は、本文と質問の**両方**に使う。既定は、今の `tokenize_text`
 - Produces: `fuse_rankings_by_rrf(keyword: Sequence[UUID], semantic: Sequence[UUID], *, rrf_k: int = 60, keyword_weight: float = 1.0) -> list[UUID]`。今の `rank_captures_by_hybrid` の「点の足し方」の部分(`rrf_k` が 1 未満、`keyword_weight` が負なら `ValueError`。重み 0 は、keyword の分を足さない)を、そのまま取り出す。点が同じなら、`capture_id` の昇順
-- `rank_captures_by_hybrid` は、`rank_capture_by_keyword`、`rank_captures_by_semantic`、`fuse_rankings_by_rrf` を、順に呼ぶ形にする(結果は、変わらない。検証の `ValueError` は、embedding を作る前に出す、今の決まりを保つ)
+- `rank_captures_by_hybrid` は、`rank_capture_by_keyword`、`rank_captures_by_semantic`、`fuse_rankings_by_rrf` を、順に呼ぶ形にする(結果は、変わらない)。`rrf_k` と `keyword_weight` の検証(`ValueError`)は、これらを使う `fuse_rankings_by_rrf` の**中だけ**に置く。hybrid では、検証を重複させない。そのため、不正な値のとき、検索語の embedding を作ったあとに失敗する(本番では、値は定数で、評価の CLI は先に検証するので、実害は小さい)。hybrid の docstring の `Raises` から、「embedding を作る前に判定する」は、外す
 
 **RED の確認:**
 
