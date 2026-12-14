@@ -16,8 +16,10 @@ import argparse
 import asyncio
 import random
 import time
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
+from math import log
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -27,7 +29,11 @@ from misura.evals.datasets import load_search_dataset
 from misura.evals.keyword_methods import open_pgroonga_keyword_ranker, tokenize_sudachi
 from misura.evals.metrics import percentile
 from misura.modules.captures.constants import CAPTURE_STATUS_COMPLETED
-from misura.modules.captures.search import SearchDocument, rank_capture_by_keyword
+from misura.modules.captures.search import (
+    SearchDocument,
+    rank_capture_by_keyword,
+    tokenize_text,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CORPUS = REPO_ROOT / "docs/ai/evals/capture-search-corpus-v3.jsonl"
@@ -103,6 +109,53 @@ def python_ranker(
     return rank
 
 
+def stored_terms_rankers(
+    documents: Sequence[SearchDocument], tokenize: Callable[[str], list[str]]
+) -> tuple[Ranker, Ranker]:
+    """文書の語を、測る前に求めて保存した場合の、2 つの ranker を作る(A2 と D2 の見積り)。
+
+    (a) 走査: 保存した語を、全文書について調べ、本番の `rank_capture_by_keyword` で TF-IDF を
+    計算する。(b) 転置索引: 語から、その語を含む文書と出現回数を引き、質問の語を含む文書だけを
+    計算する。点の付け方は、本番と同じ(`tf x idf`、idf は `log((1 + N) / (1 + df)) + 1`)。
+    保存した語を作る時間は、測る時間に入らない(書き込み時に済ませる前提)。DB から語を読む
+    時間も入らないので、どちらも下限の見積り。
+
+    Args:
+        documents: 検索の対象の文書。
+        tokenize: 語に分ける関数。
+
+    Returns:
+        (a) 走査の ranker と、(b) 転置索引の ranker。
+    """
+
+    terms_by_text = {document.text: tokenize(document.text) for document in documents}
+
+    def stored(text: str) -> list[str]:
+        terms = terms_by_text.get(text)
+        return terms if terms is not None else tokenize(text)
+
+    scan = python_ranker(documents, stored)
+
+    ids = [document.capture_id for document in documents]
+    postings: dict[str, dict[int, int]] = defaultdict(dict)
+    for index, document in enumerate(documents):
+        for term, count in Counter(terms_by_text[document.text]).items():
+            postings[term][index] = count
+
+    async def rank_by_index(query: str) -> list[UUID]:
+        query_terms = tokenize(query)
+        scores: dict[int, float] = defaultdict(float)
+        for term in query_terms:
+            posting = postings.get(term, {})
+            idf = log((1 + len(documents)) / (1 + len(posting))) + 1
+            for index, count in posting.items():
+                scores[index] += count * idf
+        ranked = sorted(scores.items(), key=lambda item: (-item[1], ids[item[0]]))
+        return [ids[index] for index, score in ranked if score > 0]
+
+    return scan, rank_by_index
+
+
 async def run(
     output: Path, corpus_path: Path, queries_path: Path, min_length: int
 ) -> None:
@@ -127,21 +180,27 @@ async def run(
             flush=True,
         )
 
-        # D2 の見積り: 書き込み時に解析した語を保存した場合の、検索の時間。文書の解析は、測る前に
-        # 済ませ(保存済みとみなす)、検索の時間には、質問の解析と、保存済みの語での TF-IDF だけが入る。
-        # DB から語を読む時間は入らない。下限の見積りで、採用する前に、実装して測り直す
-        stored_terms = {
-            document.text: tokenize_sudachi(document.text) for document in documents
-        }
+        a_scan, a_index = stored_terms_rankers(documents, tokenize_text)
+        d_scan, d_index = stored_terms_rankers(documents, tokenize_sudachi)
 
-        def from_stored_terms(text: str) -> list[str]:
-            terms = stored_terms.get(text)
-            return terms if terms is not None else tokenize_sudachi(text)
+        # 保存した語で点を付けた順位が、今の `rank_capture_by_keyword` と同じことを確かめる。
+        # 違えば、見積りが、別の処理の時間を測ってしまう
+        for check_query in queries[:3]:
+            for tokenize, scan, index in (
+                (tokenize_text, a_scan, a_index),
+                (tokenize_sudachi, d_scan, d_index),
+            ):
+                reference = await python_ranker(documents, tokenize)(check_query)
+                assert await scan(check_query) == reference, (check_query, "scan")
+                assert await index(check_query) == reference, (check_query, "index")
 
         for method, ranker in (
-            ("A (tfidf)", python_ranker(documents, None)),
-            ("D (sudachi)", python_ranker(documents, tokenize_sudachi)),
-            ("D2 見積り (解析済みの語)", python_ranker(documents, from_stored_terms)),
+            ("A (今の作り)", python_ranker(documents, None)),
+            ("D (今の作り)", python_ranker(documents, tokenize_sudachi)),
+            ("A2 走査", a_scan),
+            ("A2 転置索引", a_index),
+            ("D2 走査", d_scan),
+            ("D2 転置索引", d_index),
         ):
             samples = await measure(ranker, queries)
             rows.append(_row(method, count, samples))
@@ -188,7 +247,9 @@ def _render(
             f"合計 {QUERY_COUNT * REPEATS_PER_QUERY} 回の p50 と p95"
         ),
         "- A と D は、全文書を Python で分け直す。D は、辞書の読み込みを除く",
-        "- D2 見積りは、文書を測る前に解析済みとして、質問の解析と TF-IDF だけを測る(下限の見積り)",
+        "- A2 と D2 は、文書の語を測る前に求めて保存した場合(36 の改訂 3)。走査は、保存した語を全文書について",
+        "  調べる。転置索引は、質問の語を含む文書だけを計算する。DB から語を読む時間は入らない(下限の見積り)。",
+        "  保存した語で点を付けた順位は、今の `rank_capture_by_keyword` と同じことを、測る前に確かめている",
         "- C は、DB への往復を含む。索引の作成は、別に記録する",
         "",
         "| 方式 | 件数 | p50 (ms) | p95 (ms) | 上限 p95 (ms) | 基準 5 |",
