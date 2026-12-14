@@ -28,7 +28,7 @@ check:
     corepack pnpm build
     uv run --project apps/api ruff format --check apps/api/src apps/api/tests scripts
     uv run --project apps/api ruff check apps/api/src apps/api/tests scripts
-    uv run --project apps/api ty check apps/api/src
+    uv run --project apps/api ty check --project apps/api apps/api/src
     uv run --project apps/api pytest apps/api/tests
 
 eval-classification *args:

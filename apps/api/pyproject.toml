@@ -28,6 +28,10 @@ dev = [
   "ruff>=0.13,<1",
   "ty>=0.0.1a20,<1",
 ]
+eval = [
+  "sudachipy>=0.7,<0.8",
+  "sudachidict-core==20261015",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -54,6 +58,9 @@ select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
 
 [tool.ty.environment]
 python-version = "3.14"
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["sudachipy"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends"]

@@ -1,10 +1,13 @@
 import hashlib
 import json
 import math
-from collections.abc import Iterator
+import sys
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pytest
 
@@ -13,9 +16,11 @@ from misura.ai.embedding import CAPTURE_EMBED_DIMENSIONS, CAPTURE_EMBED_VERSION,
 from misura.core.config import get_settings
 from misura.evals.constants import DISPUTED_TAG
 from misura.evals.datasets import SearchDocumentCase, SearchQueryCase
+from misura.evals.keyword_methods import KeywordRanker
 from misura.evals.report import RunMetadata, render_search_markdown
 from misura.evals.search import run_search
 from misura.modules.captures.constants import CAPTURE_SEARCH_MODES
+from misura.modules.captures.search import SearchDocument
 
 
 class _Clock:
@@ -611,3 +616,171 @@ def test_main_rejects_an_unusable_rrf_constant_or_weight(
     assert code == 2
     assert message in capsys.readouterr().err
     assert list(reports_dir.glob("*")) == []
+
+
+def _capture_id(doc_id: str) -> UUID:
+    # run_search が、doc_id から作る capture_id と同じ決め方(`_embed_corpus` の docstring)
+    return uuid5(NAMESPACE_URL, doc_id)
+
+
+async def test_run_search_ranks_keyword_and_hybrid_with_the_ranker_from_the_factory() -> None:
+    seen: dict[str, object] = {}
+
+    @asynccontextmanager
+    async def factory(documents: Sequence[SearchDocument]) -> AsyncIterator[KeywordRanker]:
+        seen["texts"] = sorted(document.text for document in documents)
+
+        async def ranker(query: str) -> list[UUID]:
+            return [_capture_id("doc-004")] if query == "牛乳" else []
+
+        yield ranker
+        seen["closed"] = True
+
+    result = await run_search(
+        _CORPUS,
+        _QUERIES,
+        embedder=_StubEmbedder(),
+        clock=_Clock(),
+        keyword_ranker_factory=factory,
+    )
+
+    ranked = _ranked(result.results)
+    assert ranked[("q-001", "keyword")] == ("doc-004",)
+    assert ranked[("q-002", "keyword")] == ()
+    # 工場は、埋め込み済みの全文書で、1 回だけ呼ばれ、run が終わったら閉じられる
+    assert seen["texts"] == sorted(case.text for case in _CORPUS)
+    assert seen["closed"] is True
+    # hybrid は、渡された keyword の順位と、本番の semantic の順位を、本番の合わせ方でまとめる。
+    # 質問「牛乳」: semantic は doc-001、doc-004、doc-003 の順。keyword は doc-004 だけ
+    assert ranked[("q-001", "hybrid")][:3] == ("doc-004", "doc-001", "doc-003")
+    # semantic は、工場の影響を受けない
+    assert ranked[("q-001", "semantic")][0] == "doc-001"
+
+
+async def test_run_search_closes_the_ranker_even_when_a_search_fails() -> None:
+    closed: list[bool] = []
+
+    @asynccontextmanager
+    async def factory(documents: Sequence[SearchDocument]) -> AsyncIterator[KeywordRanker]:
+        async def ranker(query: str) -> list[UUID]:
+            raise RuntimeError("boom")
+
+        try:
+            yield ranker
+        finally:
+            closed.append(True)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await run_search(
+            _CORPUS,
+            _QUERIES,
+            embedder=_StubEmbedder(),
+            clock=_Clock(),
+            keyword_ranker_factory=factory,
+        )
+
+    assert closed == [True]
+
+
+def test_main_records_the_default_keyword_method(tmp_path: Path) -> None:
+    corpus, queries = _search_files(tmp_path)
+    reports_dir = tmp_path / "reports"
+
+    code = cli.main(_search_args(corpus, queries, reports_dir, "--embedder", "fake"))
+
+    assert code == 0
+    json_path = next(reports_dir.glob("*.json"))
+    metadata = json.loads(json_path.read_text(encoding="utf-8"))["metadata"]
+    assert metadata["keyword_method"] == "tfidf"
+    assert metadata["label"] == f"fake-{CAPTURE_EMBED_DIMENSIONS}d"
+    assert "Keyword method" in next(reports_dir.glob("*.md")).read_text(encoding="utf-8")
+
+
+def test_main_measures_the_sudachi_method_and_labels_the_report(tmp_path: Path) -> None:
+    pytest.importorskip("sudachipy")
+    pytest.importorskip("sudachidict_core")
+    corpus, queries = _search_files(tmp_path)
+    reports_dir = tmp_path / "reports"
+
+    code = cli.main(
+        _search_args(
+            corpus, queries, reports_dir, "--embedder", "fake", "--keyword-method", "sudachi"
+        )
+    )
+
+    assert code == 0
+    json_path = next(reports_dir.glob("*.json"))
+    report = json.loads(json_path.read_text(encoding="utf-8"))
+    assert report["metadata"]["keyword_method"] == "sudachi"
+    assert report["metadata"]["label"] == f"fake-{CAPTURE_EMBED_DIMENSIONS}d-sudachi"
+    assert report["metrics"]["keyword"]["recall_at_5"] is not None
+
+
+def test_main_rejects_sudachi_without_the_library_before_reading_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "sudachipy", None)
+    reports_dir = tmp_path / "reports"
+
+    code = cli.main(
+        _search_args(
+            tmp_path / "missing-corpus.jsonl",
+            tmp_path / "q.jsonl",
+            reports_dir,
+            "--embedder",
+            "fake",
+            "--keyword-method",
+            "sudachi",
+        )
+    )
+
+    assert code == 2
+    assert "--group eval" in capsys.readouterr().err
+    assert list(reports_dir.glob("*")) == []
+
+
+def test_main_rejects_pgroonga_without_a_database_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    clear_settings: None,
+) -> None:
+    monkeypatch.setenv("MISURA_DATABASE_URL", "")
+    reports_dir = tmp_path / "reports"
+
+    code = cli.main(
+        _search_args(
+            tmp_path / "missing-corpus.jsonl",
+            tmp_path / "q.jsonl",
+            reports_dir,
+            "--embedder",
+            "fake",
+            "--keyword-method",
+            "pgroonga",
+        )
+    )
+
+    assert code == 2
+    assert "MISURA_DATABASE_URL" in capsys.readouterr().err
+    assert list(reports_dir.glob("*")) == []
+
+
+def test_main_rejects_an_unknown_keyword_method(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # argparse の choices の誤りは、main の戻り値ではなく、SystemExit(2) になる
+    with pytest.raises(SystemExit) as raised:
+        cli.main(
+            _search_args(
+                tmp_path / "c.jsonl",
+                tmp_path / "q.jsonl",
+                tmp_path / "reports",
+                "--embedder",
+                "fake",
+                "--keyword-method",
+                "bigram",
+            )
+        )
+
+    assert raised.value.code == 2
+    assert "--keyword-method" in capsys.readouterr().err

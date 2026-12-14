@@ -10,6 +10,7 @@
 
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -21,6 +22,7 @@ from misura.evals.constants import (
     EVAL_USER_ID,
 )
 from misura.evals.datasets import SearchDocumentCase, SearchQueryCase
+from misura.evals.keyword_methods import KeywordRanker, KeywordRankerFactory
 from misura.evals.metrics import mean, ndcg_at_k, percentile, recall_at_k, reciprocal_rank
 from misura.modules.captures.constants import (
     CAPTURE_SEARCH_MODE_HYBRID,
@@ -31,6 +33,7 @@ from misura.modules.captures.constants import (
 )
 from misura.modules.captures.search import (
     SearchDocument,
+    fuse_rankings_by_rrf,
     rank_capture_by_keyword,
     rank_captures_by_hybrid,
     rank_captures_by_semantic,
@@ -80,6 +83,7 @@ async def run_search(
     clock: Callable[[], float] = time.perf_counter,
     rrf_k: int = DEFAULT_RRF_K,
     keyword_weight: float = DEFAULT_KEYWORD_WEIGHT,
+    keyword_ranker_factory: KeywordRankerFactory | None = None,
 ) -> SearchRunResult:
     """全文書を 1 回 embedding にし、全質問を 3 つの mode で検索して、順位と指標をまとめる。
 
@@ -88,6 +92,17 @@ async def run_search(
     hybrid が、それぞれ作る。hybrid は、中で semantic を呼ぶ本番の関数をそのまま使うので、
     共有する工夫はしない。そのため、2 つの latency は、どちらも質問の embedding を含み、
     公平に比べられる。
+
+    keyword の方式は、`keyword_ranker_factory` で差し替える。None なら、本番の
+    `rank_capture_by_keyword` と `rank_captures_by_hybrid` をそのまま使う。評価が、本番の
+    関数を測る性質を保つため。factory があるときは、keyword の順位をその ranker から
+    取り、hybrid は、その順位と本番の `rank_captures_by_semantic` の順位を、本番と同じ
+    `fuse_rankings_by_rrf` で合わせる。semantic は、factory の影響を受けない。
+
+    factory は、全文書の embedding を作った後に、1 回だけ開く。質問ごとに開くと、
+    pgroonga は、そのたびに使い捨てのデータベースと索引を作り直し、遅くなるうえ、
+    latency も、検索ではなく準備の時間になってしまうため。途中で例外が出ても、run が終わる
+    ときに閉じる。開く時間は、latency に入れない。
 
     latency は、mode ごとの検索の前後で、clock を 2 回だけ読んで測る。文書の embedding の
     時間は入れない。検索のたびにかかるものではないため。disputed の質問も含めた全部で、
@@ -114,6 +129,9 @@ async def run_search(
         clock: 秒を返す時計。テストで、時間を決めて測れるように、差し替えられる。
         rrf_k: hybrid の RRF の定数。keyword と semantic の測定には影響しない。
         keyword_weight: hybrid の keyword の重み。keyword と semantic の測定には影響しない。
+        keyword_ranker_factory: keyword の順位を付ける ranker を、文書から作って渡す factory。
+            None なら、本番の関数を使う。pgroonga や sudachi など、比べる方式を渡すときに
+            使う。
 
     Returns:
         質問と mode ごとの順位と、指標。
@@ -121,31 +139,41 @@ async def run_search(
     Raises:
         EmbeddingProviderError: 文書か質問の embedding を作れなかったとき。run を止める。
             一部の質問だけで計算した指標が、全体の結果のように残るのを避けるため。
+        Exception: `keyword_ranker_factory` を開くときや、その ranker の検索で出た例外は、
+            そのまま伝わる。接続できない、pgroonga が入っていないなど。開いたものは、閉じてから
+            伝わる。
     """
 
     documents, doc_id_by_capture_id = await _embed_corpus(corpus, embedder)
     results: list[QueryResult] = []
 
-    for query in queries:
-        for mode in CAPTURE_SEARCH_MODES:
-            started = clock()
-            ranked = await _rank(
-                mode,
-                documents,
-                query.query,
-                embedder,
-                rrf_k=rrf_k,
-                keyword_weight=keyword_weight,
-            )
-            latency_ms = (clock() - started) * 1000
-            results.append(
-                QueryResult(
-                    query_id=query.query_id,
-                    mode=mode,
-                    ranked_doc_ids=tuple(doc_id_by_capture_id[i] for i in ranked),
-                    latency_ms=latency_ms,
+    cm = (
+        keyword_ranker_factory(documents)
+        if keyword_ranker_factory is not None
+        else nullcontext(None)
+    )
+    async with cm as keyword_ranker:
+        for query in queries:
+            for mode in CAPTURE_SEARCH_MODES:
+                started = clock()
+                ranked = await _rank(
+                    mode,
+                    documents,
+                    query.query,
+                    embedder,
+                    rrf_k=rrf_k,
+                    keyword_weight=keyword_weight,
+                    keyword_ranker=keyword_ranker,
                 )
-            )
+                latency_ms = (clock() - started) * 1000
+                results.append(
+                    QueryResult(
+                        query_id=query.query_id,
+                        mode=mode,
+                        ranked_doc_ids=tuple(doc_id_by_capture_id[i] for i in ranked),
+                        latency_ms=latency_ms,
+                    )
+                )
     return SearchRunResult(
         results=tuple(results), metrics=_summarize(len(documents), queries, results)
     )
@@ -200,6 +228,7 @@ async def _rank(
     *,
     rrf_k: int,
     keyword_weight: float,
+    keyword_ranker: KeywordRanker | None,
 ) -> list[UUID]:
     """1 つの mode で質問を検索し、capture_id を順位の高い順に返す。
 
@@ -207,18 +236,47 @@ async def _rank(
     keyword などに落とさず、例外にする。綴りの間違いが、別の mode の結果として、
     レポートに残るのを避けるため。
 
+    `keyword_ranker` があるときだけ、keyword の順位をその ranker から取る。hybrid も、本番の
+    `rank_captures_by_hybrid` は中で `tokenize_text` の keyword を使うので呼べない。
+    ranker の順位と semantic の順位を、`fuse_rankings_by_rrf` で合わせる。None のときは、
+    本番の関数をそのまま呼ぶ。
+
+    Args:
+        mode: 検索の mode。
+        documents: 検索の対象の文書。
+        query: 検索語。
+        embedder: 質問を embedding にする。semantic と hybrid が使う。
+        rrf_k: hybrid の RRF の定数。
+        keyword_weight: hybrid の keyword の重み。
+        keyword_ranker: keyword の順位を付ける関数。None なら、本番の関数を使う。
+            開いて閉じるのは `run_search` で、ここでは開かない。
+
+    Returns:
+        capture_id。順位の高い順。
+
     Raises:
         ValueError: mode が `CAPTURE_SEARCH_MODES` に無いとき。
         EmbeddingProviderError: 質問の embedding を作れなかったとき(semantic と hybrid)。
     """
 
     if mode == CAPTURE_SEARCH_MODE_KEYWORD:
+        if keyword_ranker is not None:
+            return await keyword_ranker(query)
         return rank_capture_by_keyword(documents, user_id=EVAL_USER_ID, query=query)
+
     if mode == CAPTURE_SEARCH_MODE_SEMANTIC:
         return await rank_captures_by_semantic(
             documents, user_id=EVAL_USER_ID, query=query, embedder=embedder
         )
     if mode == CAPTURE_SEARCH_MODE_HYBRID:
+        if keyword_ranker is not None:
+            keyword = await keyword_ranker(query)
+            semantic = await rank_captures_by_semantic(
+                documents, user_id=EVAL_USER_ID, query=query, embedder=embedder
+            )
+            return fuse_rankings_by_rrf(
+                keyword, semantic, rrf_k=rrf_k, keyword_weight=keyword_weight
+            )
         return await rank_captures_by_hybrid(
             documents,
             user_id=EVAL_USER_ID,

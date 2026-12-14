@@ -15,6 +15,7 @@ from misura.modules.captures.constants import (
 )
 from misura.modules.captures.search import (
     SearchDocument,
+    fuse_rankings_by_rrf,
     rank_capture_by_keyword,
     rank_captures_by_hybrid,
     rank_captures_by_semantic,
@@ -461,3 +462,71 @@ async def test_semantic_search_returns_nothing_for_a_zero_query_vector() -> None
     )
 
     assert ranked == []
+
+
+def _bigrams(text: str) -> list[str]:
+    return [text[i : i + 2] for i in range(len(text) - 1)]
+
+
+def test_keyword_search_accepts_a_custom_tokenizer() -> None:
+    # 語の分け方を差し替えられる(評価で、別の分け方を、同じ点の付け方で比べるため)。
+    # 既定の分け方では、「歯医者」は 1 語で、「医者」に当たらない
+    documents = [
+        _document(10, "歯医者の予約"),
+        _document(11, "医者に相談"),
+        _document(12, "牛乳を買う"),
+    ]
+
+    default = rank_capture_by_keyword(documents, user_id=_OWNER_ID, query="医者")
+    custom = rank_capture_by_keyword(documents, user_id=_OWNER_ID, query="医者", tokenize=_bigrams)
+
+    assert default == [UUID(int=11)]
+    assert custom == [UUID(int=10), UUID(int=11)]
+
+
+def test_fuse_rankings_by_rrf_adds_the_weighted_reciprocal_ranks() -> None:
+    a, b, c = UUID(int=1), UUID(int=2), UUID(int=3)
+
+    # a: 1/61(keyword 1 位)、b: 1/62 + 1/61(keyword 2 位と semantic 1 位)、c: 1/62(semantic 2 位)
+    fused = fuse_rankings_by_rrf([a, b], [b, c], rrf_k=60, keyword_weight=1.0)
+
+    assert fused == [b, a, c]
+
+
+def test_fuse_rankings_by_rrf_breaks_ties_by_capture_id_and_drops_zero_weight() -> None:
+    a, b = UUID(int=5), UUID(int=3)
+
+    tie = fuse_rankings_by_rrf([a], [b], rrf_k=60, keyword_weight=1.0)
+    semantic_only = fuse_rankings_by_rrf([a], [b], rrf_k=60, keyword_weight=0)
+
+    assert tie == [b, a]
+    assert semantic_only == [b]
+
+
+@pytest.mark.parametrize(("rrf_k", "keyword_weight"), [(60, -0.1), (0, 1.0)])
+def test_fuse_rankings_by_rrf_rejects_an_invalid_weight_or_constant(
+    rrf_k: int, keyword_weight: float
+) -> None:
+    with pytest.raises(ValueError):
+        fuse_rankings_by_rrf([], [], rrf_k=rrf_k, keyword_weight=keyword_weight)
+
+
+@pytest.mark.asyncio
+async def test_hybrid_is_the_fusion_of_the_keyword_and_semantic_rankings() -> None:
+    # hybrid の中身を、取り出した関数と同じにする。評価が、別の keyword の順位を渡して、
+    # 本番と同じ合わせ方で測れるようにするため
+    both = _vector_document(10, "牛乳を買う", (0.6, 0.8))
+    semantic_only = _vector_document(11, "ミルクを買う", (1, 0))
+    keyword_only = _vector_document(12, "牛乳を飲む", (0, 1))
+    documents = [keyword_only, semantic_only, both]
+    embedder = _StubEmbedder({"牛乳": (1, 0)})
+
+    keyword = rank_capture_by_keyword(documents, user_id=_OWNER_ID, query="牛乳")
+    semantic = await rank_captures_by_semantic(
+        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder
+    )
+    hybrid = await rank_captures_by_hybrid(
+        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder, rrf_k=10, keyword_weight=0.25
+    )
+
+    assert hybrid == fuse_rankings_by_rrf(keyword, semantic, rrf_k=10, keyword_weight=0.25)

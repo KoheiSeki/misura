@@ -1,3 +1,4 @@
+import contextlib
 from types import SimpleNamespace
 
 import pytest
@@ -63,6 +64,13 @@ class FakeAsyncOpenAI:
         del kwargs
         self._result = result
         self._error = error
+        self.closed = False
+
+    async def __aenter__(self) -> FakeAsyncOpenAI:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self.closed = True
 
     @property
     def embeddings(self) -> FakeAsyncOpenAI:
@@ -191,3 +199,32 @@ async def test_sdk_client_returns_the_first_vector(
     )
 
     assert vector == [0.25] * CAPTURE_EMBED_DIMENSIONS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [None, _Timeout(), RuntimeError("bad request")],
+    ids=["success", "transient_error", "non_transient_error"],
+)
+async def test_sdk_client_closes_the_client_after_every_call(
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> None:
+    # 閉じないと、呼ぶたびに接続が漏れる。漏れた接続が、後から回収されるときに、同じ event loop
+    # で開いた別の接続(評価の pgroonga の接続など)を、止めてしまうことがあった。成功と失敗の
+    # どちらでも、閉じる
+    created: list[FakeAsyncOpenAI] = []
+
+    def make_client(**kwargs: object) -> FakeAsyncOpenAI:
+        client = FakeAsyncOpenAI(result=[0.25] * CAPTURE_EMBED_DIMENSIONS, error=error, **kwargs)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr("misura.ai.provider_embedder.AsyncOpenAI", make_client)
+
+    with contextlib.suppress(Exception):
+        await SdkEmbeddingClient().create_embedding(
+            text="牛乳を買う", model=_MODEL, dimensions=CAPTURE_EMBED_DIMENSIONS
+        )
+
+    assert [client.closed for client in created] == [True]

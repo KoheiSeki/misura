@@ -57,7 +57,9 @@ class EmbeddingModelClient(Protocol):
 class SdkEmbeddingClient:
     """OpenAI 互換の API に、embedding を要求する client。
 
-    接続先、キー、timeout は設定から読む。呼び出しのたびに SDK の client を作る。
+    接続先、キー、timeout は設定から読む。呼び出しのたびに SDK の client を作り、使い終わったら
+    閉じる。閉じないと、呼ぶたびに接続が漏れる。漏れた接続が、後から回収されるときに、同じ
+    event loop で開いた別の接続(評価の pgroonga の接続など)を、止めてしまうことがあるため。
     """
 
     async def create_embedding(self, *, text: str, model: str, dimensions: int) -> list[float]:
@@ -82,25 +84,24 @@ class SdkEmbeddingClient:
             EmbeddingProviderError: timeout、接続失敗、429、5xx。
         """
 
-        client = AsyncOpenAI(
+        async with AsyncOpenAI(
             api_key=get_settings().open_ai_embedding_api_key.get_secret_value(),
             base_url=get_settings().open_ai_embedding_base_url or None,
             timeout=get_settings().open_ai_timeout_seconds,
             max_retries=0,
-        )
-
-        try:
-            response = await client.embeddings.create(
-                model=model, input=text, dimensions=dimensions
-            )
-            return list(response.data[0].embedding)
-        except (
-            APITimeoutError,
-            APIConnectionError,
-            RateLimitError,
-            InternalServerError,
-        ) as error:
-            raise EmbeddingProviderError() from error
+        ) as client:
+            try:
+                response = await client.embeddings.create(
+                    model=model, input=text, dimensions=dimensions
+                )
+                return list(response.data[0].embedding)
+            except (
+                APITimeoutError,
+                APIConnectionError,
+                RateLimitError,
+                InternalServerError,
+            ) as error:
+                raise EmbeddingProviderError() from error
 
 
 class ProviderTextEmbedder:

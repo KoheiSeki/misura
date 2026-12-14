@@ -1,0 +1,209 @@
+"""keyword 検索の方式(A、C、D)の、1 回の検索にかかる時間を、疑似データで測る。
+
+基準は `docs/architecture/36-keyword-search-evaluation-criteria.md` の基準 5。測り方もそこに
+従う。5,000 件と 20,000 件の疑似文書で、質問 10 本を、1 本ずつ繰り返し測り、p50 と p95 を出す。
+
+実行は、設定(`.env.local`)を読むため、`apps/api` で行う。
+
+    cd apps/api
+    uv run --group eval python ../../scripts/measure_keyword_latency.py --output <markdown のパス>
+"""
+
+import argparse
+import asyncio
+import random
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
+from pathlib import Path
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from misura.core.config import get_settings
+from misura.evals.constants import EVAL_USER_ID
+from misura.evals.datasets import load_search_dataset
+from misura.evals.keyword_methods import open_pgroonga_keyword_ranker, tokenize_sudachi
+from misura.evals.metrics import percentile
+from misura.modules.captures.constants import CAPTURE_STATUS_COMPLETED
+from misura.modules.captures.search import SearchDocument, rank_capture_by_keyword
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CORPUS = REPO_ROOT / "docs/ai/evals/capture-search-corpus-v3.jsonl"
+QUERIES = REPO_ROOT / "docs/ai/evals/capture-search-queries-v3.jsonl"
+
+DOCUMENT_COUNTS = (5_000, 20_000)
+QUERY_COUNT = 10
+REPEATS_PER_QUERY = 5
+SEED = 20261215
+# 基準 5: 件数ごとの、keyword 検索の p95 の上限(ミリ秒)
+P95_LIMIT_MS = {5_000: 100.0, 20_000: 500.0}
+
+Ranker = Callable[[str], Awaitable[list[UUID]]]
+
+
+def build_documents(
+    count: int, texts: Sequence[str], rng: random.Random
+) -> list[SearchDocument]:
+    """v3 の文書から 1 から 2 件を選んで連ねた、疑似文書を `count` 件作る。
+
+    実在しない文を一から作ると、語の分布が実データと離れる。v3 の本文をそのまま連ねて、
+    語の長さと分布を、実際の記録に近づける。同じ文が繰り返し出るので、idf は、実データより
+    偏る。方式どうしの比較には、同じ文書を使うので、影響しない。
+
+    Args:
+        count: 作る文書の件数。
+        texts: 元にする本文。
+        rng: 乱数。seed を固定して、毎回同じ文書を作る。
+
+    Returns:
+        完了した、評価用の利用者の文書。
+    """
+
+    documents = []
+    for index in range(count):
+        picked = rng.sample(list(texts), k=rng.choice((1, 2)))
+        documents.append(
+            SearchDocument(
+                capture_id=uuid5(NAMESPACE_URL, f"synthetic-{index}"),
+                user_id=EVAL_USER_ID,
+                status=CAPTURE_STATUS_COMPLETED,
+                text="。".join(picked),
+                embedding=None,
+            )
+        )
+    return documents
+
+
+async def measure(ranker: Ranker, queries: Sequence[str]) -> list[float]:
+    """質問を 1 本ずつ、`REPEATS_PER_QUERY` 回ずつ測り、ミリ秒の一覧を返す。"""
+
+    samples = []
+    for query in queries:
+        for _ in range(REPEATS_PER_QUERY):
+            started = time.perf_counter()
+            await ranker(query)
+            samples.append((time.perf_counter() - started) * 1000)
+    return samples
+
+
+def python_ranker(
+    documents: Sequence[SearchDocument], tokenize: Callable[[str], list[str]] | None
+) -> Ranker:
+    """本番の `rank_capture_by_keyword` を、`tokenize` を変えて呼ぶ ranker を作る(A と D)。"""
+
+    async def rank(query: str) -> list[UUID]:
+        if tokenize is None:
+            return rank_capture_by_keyword(documents, user_id=EVAL_USER_ID, query=query)
+        return rank_capture_by_keyword(
+            documents, user_id=EVAL_USER_ID, query=query, tokenize=tokenize
+        )
+
+    return rank
+
+
+async def run(output: Path) -> None:
+    """全方式、全件数を測り、結果の表を書く。"""
+
+    corpus, queries_dataset = load_search_dataset(CORPUS, QUERIES)
+    rng = random.Random(SEED)
+    texts = [case.text for case in corpus.cases]
+    queries = [q.query for q in rng.sample(list(queries_dataset.cases), k=QUERY_COUNT)]
+    database_url = get_settings().database_url
+
+    # 辞書の読み込みは、測る時間に入れない(基準 36)。先に 1 回、呼んでおく
+    tokenize_sudachi("暖機運転")
+
+    rows: list[tuple[str, int, float, float, str]] = []
+    index_seconds: dict[int, float] = {}
+    for count in DOCUMENT_COUNTS:
+        documents = build_documents(count, texts, random.Random(SEED + count))
+        mean_terms = sum(len(tokenize_sudachi(d.text)) for d in documents[:500]) / 500
+        print(
+            f"[{count}] documents ready, about {mean_terms:.1f} sudachi terms per document",
+            flush=True,
+        )
+
+        for method, ranker in (
+            ("A (tfidf)", python_ranker(documents, None)),
+            ("D (sudachi)", python_ranker(documents, tokenize_sudachi)),
+        ):
+            samples = await measure(ranker, queries)
+            rows.append(_row(method, count, samples))
+            print(rows[-1], flush=True)
+
+        started = time.perf_counter()
+        async with open_pgroonga_keyword_ranker(database_url, documents) as ranker:
+            index_seconds[count] = time.perf_counter() - started
+            samples = await measure(ranker, queries)
+        rows.append(_row("C (pgroonga)", count, samples))
+        print(rows[-1], flush=True)
+
+    output.write_text(_render(rows, index_seconds, queries), encoding="utf-8")
+    print(output)
+
+
+def _row(
+    method: str, count: int, samples: list[float]
+) -> tuple[str, int, float, float, str]:
+    """方式と件数ごとの p50、p95 と、基準 5 の判定を 1 行にまとめる。"""
+
+    p50 = percentile(samples, 50)
+    p95 = percentile(samples, 95)
+    assert p50 is not None and p95 is not None
+    verdict = "pass" if p95 <= P95_LIMIT_MS[count] else "FAIL"
+    return (method, count, p50, p95, verdict)
+
+
+def _render(
+    rows: list[tuple[str, int, float, float, str]],
+    index_seconds: dict[int, float],
+    queries: Sequence[str],
+) -> str:
+    """測った結果を、Markdown の文書にする。"""
+
+    lines = [
+        f"# keyword 検索の性能(疑似データ、{datetime.now().astimezone().date().isoformat()})",
+        "",
+        "基準 5([36](../../architecture/36-keyword-search-evaluation-criteria.md))の測定。",
+        "",
+        f"- 疑似文書: v3 の文書から 1 から 2 件を選んで連ねたもの(seed {SEED})",
+        (
+            f"- 質問: v3 の質問から {QUERY_COUNT} 本(seed 固定)。1 本ずつ {REPEATS_PER_QUERY} 回、"
+            f"合計 {QUERY_COUNT * REPEATS_PER_QUERY} 回の p50 と p95"
+        ),
+        "- A と D は、全文書を Python で分け直す。D は、辞書の読み込みを除く",
+        "- C は、DB への往復を含む。索引の作成は、別に記録する",
+        "",
+        "| 方式 | 件数 | p50 (ms) | p95 (ms) | 上限 p95 (ms) | 基準 5 |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for method, count, p50, p95, verdict in rows:
+        lines.append(
+            f"| {method} | {count} | {p50:.1f} | {p95:.1f} | {P95_LIMIT_MS[count]:.0f} | {verdict} |"
+        )
+    lines += [
+        "",
+        "C の索引の作成(文書の投入を含む、検索の前に 1 回)",
+        "",
+        "| 件数 | 秒 |",
+        "| --- | --- |",
+        *[f"| {count} | {seconds:.1f} |" for count, seconds in index_seconds.items()],
+        "",
+        "質問: " + "、".join(queries),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> None:
+    """引数を読み、測定を実行する。"""
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output", type=Path, required=True, help="結果の Markdown の書き出し先"
+    )
+    args = parser.parse_args()
+    asyncio.run(run(args.output))
+
+
+if __name__ == "__main__":
+    main()

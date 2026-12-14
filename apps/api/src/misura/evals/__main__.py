@@ -48,6 +48,12 @@ from misura.evals.datasets import (
     load_classification_cases,
     load_search_dataset,
 )
+from misura.evals.keyword_methods import (
+    KEYWORD_METHODS,
+    SudachiUnavailableError,
+    build_keyword_ranker_factory,
+    require_sudachi,
+)
 from misura.evals.report import (
     RunMetadata,
     base_url_host,
@@ -211,6 +217,9 @@ def _run_search(args: argparse.Namespace) -> int:
     if (reason := _invalid_search_argument(args)) is not None:
         return _fail(reason)
 
+    if (reason := _missing_keyword_method_requirement(args)) is not None:
+        return _fail(reason)
+
     try:
         corpus, queries = load_search_dataset(args.corpus, args.queries)
     except (DatasetError, FileNotFoundError) as error:
@@ -226,6 +235,9 @@ def _run_search(args: argparse.Namespace) -> int:
         return _fail(str(error))
 
     embedder = _build_embedder(args)
+    keyword_ranker_factory = build_keyword_ranker_factory(
+        args.keyword_method, database_url=get_settings().database_url
+    )
 
     try:
         result = asyncio.run(
@@ -235,6 +247,7 @@ def _run_search(args: argparse.Namespace) -> int:
                 embedder=embedder,
                 rrf_k=args.rrf_k,
                 keyword_weight=args.keyword_weight,
+                keyword_ranker_factory=keyword_ranker_factory,
             )
         )
     except KeyboardInterrupt:
@@ -419,6 +432,12 @@ def _add_search_parser(suites: argparse._SubParsersAction[argparse.ArgumentParse
         default=REPORTS_DIR,
         help="where to write the reports",
     )
+    search.add_argument(
+        "--keyword-method",
+        choices=KEYWORD_METHODS,
+        default="tfidf",
+        help="how to rank keyword matches: tfidf (current), pgroonga, or sudachi",
+    )
 
 
 def _fail(message: str) -> int:
@@ -497,6 +516,33 @@ def _invalid_search_argument(args: argparse.Namespace) -> str | None:
         validate_label(_search_label(args))
     except ValueError as error:
         return str(error)
+    return None
+
+
+def _missing_keyword_method_requirement(args: argparse.Namespace) -> str | None:
+    """--keyword-method に要る道具や設定が環境に無ければ、その理由を返す。揃っていれば None。
+
+    評価データを読む前に確かめる。sudachi の入れ忘れや、pgroonga のデータベースの URL の
+    設定漏れは、評価データの内容と関係なく分かる。embedding を作ったあとの途中で失敗すると、
+    API の呼び出しの費用が無駄になるため。
+
+    引数の値だけを見る `_invalid_search_argument` には入れない。この関数は、インストールの
+    状況と環境変数に依存するので、引数の検証を、環境に左右させないため。
+
+    Args:
+        args: 読んだ引数。--keyword-method で、何が要るかを決める。
+
+    Returns:
+        足りないものと、その直し方を含む理由。tfidf は何も要らないので、常に None。
+    """
+
+    if args.keyword_method == "sudachi":
+        try:
+            require_sudachi()
+        except SudachiUnavailableError as error:
+            return str(error)
+    if args.keyword_method == "pgroonga" and not get_settings().database_url.strip():
+        return "MISURA_DATABASE_URL is required for --keyword-method pgroonga"
     return None
 
 
@@ -705,6 +751,7 @@ def _build_search_metadata(
         dimensions=_dimensions(args),
         rrf_k=args.rrf_k,
         keyword_weight=args.keyword_weight,
+        keyword_method=args.keyword_method,
     )
 
 
@@ -729,6 +776,8 @@ def _search_label(args: argparse.Namespace) -> str:
         label += f"-k{args.rrf_k}"
     if args.keyword_weight != DEFAULT_KEYWORD_WEIGHT:
         label += f"-w{args.keyword_weight:g}"
+    if args.keyword_method != "tfidf":
+        label += f"-{args.keyword_method}"
     return label
 
 
