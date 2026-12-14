@@ -7,6 +7,9 @@
 
     cd apps/api
     uv run --group eval python ../../scripts/measure_keyword_latency.py --output <markdown のパス>
+
+`--corpus` と `--queries` で、元にする評価データを選ぶ。`--min-length` を付けると、その文字数以上の
+文書だけを、疑似文書の元にする(長文の測定は、v4 と `--min-length 60`)。
 """
 
 import argparse
@@ -27,8 +30,8 @@ from misura.modules.captures.constants import CAPTURE_STATUS_COMPLETED
 from misura.modules.captures.search import SearchDocument, rank_capture_by_keyword
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CORPUS = REPO_ROOT / "docs/ai/evals/capture-search-corpus-v3.jsonl"
-QUERIES = REPO_ROOT / "docs/ai/evals/capture-search-queries-v3.jsonl"
+DEFAULT_CORPUS = REPO_ROOT / "docs/ai/evals/capture-search-corpus-v3.jsonl"
+DEFAULT_QUERIES = REPO_ROOT / "docs/ai/evals/capture-search-queries-v3.jsonl"
 
 DOCUMENT_COUNTS = (5_000, 20_000)
 QUERY_COUNT = 10
@@ -100,12 +103,14 @@ def python_ranker(
     return rank
 
 
-async def run(output: Path) -> None:
+async def run(
+    output: Path, corpus_path: Path, queries_path: Path, min_length: int
+) -> None:
     """全方式、全件数を測り、結果の表を書く。"""
 
-    corpus, queries_dataset = load_search_dataset(CORPUS, QUERIES)
+    corpus, queries_dataset = load_search_dataset(corpus_path, queries_path)
     rng = random.Random(SEED)
-    texts = [case.text for case in corpus.cases]
+    texts = [case.text for case in corpus.cases if len(case.text) >= min_length]
     queries = [q.query for q in rng.sample(list(queries_dataset.cases), k=QUERY_COUNT)]
     database_url = get_settings().database_url
 
@@ -122,9 +127,21 @@ async def run(output: Path) -> None:
             flush=True,
         )
 
+        # D2 の見積り: 書き込み時に解析した語を保存した場合の、検索の時間。文書の解析は、測る前に
+        # 済ませ(保存済みとみなす)、検索の時間には、質問の解析と、保存済みの語での TF-IDF だけが入る。
+        # DB から語を読む時間は入らない。下限の見積りで、採用する前に、実装して測り直す
+        stored_terms = {
+            document.text: tokenize_sudachi(document.text) for document in documents
+        }
+
+        def from_stored_terms(text: str) -> list[str]:
+            terms = stored_terms.get(text)
+            return terms if terms is not None else tokenize_sudachi(text)
+
         for method, ranker in (
             ("A (tfidf)", python_ranker(documents, None)),
             ("D (sudachi)", python_ranker(documents, tokenize_sudachi)),
+            ("D2 見積り (解析済みの語)", python_ranker(documents, from_stored_terms)),
         ):
             samples = await measure(ranker, queries)
             rows.append(_row(method, count, samples))
@@ -165,12 +182,13 @@ def _render(
         "",
         "基準 5([36](../../architecture/36-keyword-search-evaluation-criteria.md))の測定。",
         "",
-        f"- 疑似文書: v3 の文書から 1 から 2 件を選んで連ねたもの(seed {SEED})",
+        f"- 疑似文書: 評価データの文書から 1 から 2 件を選んで連ねたもの(seed {SEED})",
         (
             f"- 質問: v3 の質問から {QUERY_COUNT} 本(seed 固定)。1 本ずつ {REPEATS_PER_QUERY} 回、"
             f"合計 {QUERY_COUNT * REPEATS_PER_QUERY} 回の p50 と p95"
         ),
         "- A と D は、全文書を Python で分け直す。D は、辞書の読み込みを除く",
+        "- D2 見積りは、文書を測る前に解析済みとして、質問の解析と TF-IDF だけを測る(下限の見積り)",
         "- C は、DB への往復を含む。索引の作成は、別に記録する",
         "",
         "| 方式 | 件数 | p50 (ms) | p95 (ms) | 上限 p95 (ms) | 基準 5 |",
@@ -201,8 +219,17 @@ def main() -> None:
     parser.add_argument(
         "--output", type=Path, required=True, help="結果の Markdown の書き出し先"
     )
+    parser.add_argument(
+        "--corpus", type=Path, default=DEFAULT_CORPUS, help="元にする文書(JSONL)"
+    )
+    parser.add_argument(
+        "--queries", type=Path, default=DEFAULT_QUERIES, help="質問(JSONL)"
+    )
+    parser.add_argument(
+        "--min-length", type=int, default=0, help="元にする文書の最小の文字数"
+    )
     args = parser.parse_args()
-    asyncio.run(run(args.output))
+    asyncio.run(run(args.output, args.corpus, args.queries, args.min_length))
 
 
 if __name__ == "__main__":
