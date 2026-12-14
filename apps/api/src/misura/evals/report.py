@@ -60,6 +60,8 @@ class RunMetadata:
             (classification)は None。
         rrf_k: hybrid の RRF の定数。search だけが使う。それ以外は None。
         keyword_weight: hybrid の keyword の重み。search だけが使う。それ以外は None。
+        keyword_method: keyword 検索の方式。tfidf、pgroonga、sudachi のどれか。search だけが使う。
+            それ以外は None。
     """
 
     suite: str
@@ -77,6 +79,7 @@ class RunMetadata:
     dimensions: int | None = None
     rrf_k: int | None = None
     keyword_weight: float | None = None
+    keyword_method: str | None = None
 
 
 def write_classification_report(
@@ -441,6 +444,7 @@ def _metadata_section(metadata: RunMetadata) -> str:
         ("Dimensions", _or_dash(metadata.dimensions)),
         ("RRF k", _or_dash(metadata.rrf_k)),
         ("Keyword weight", _or_dash(metadata.keyword_weight)),
+        ("Keyword method", _or_dash(metadata.keyword_method)),
     ]
     rows.extend(
         ("Dataset", f"{dataset.path} (sha256:{dataset.sha256[:12]})")

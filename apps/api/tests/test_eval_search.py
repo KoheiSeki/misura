@@ -768,17 +768,19 @@ def test_main_rejects_pgroonga_without_a_database_url(
 def test_main_rejects_an_unknown_keyword_method(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = cli.main(
-        _search_args(
-            tmp_path / "c.jsonl",
-            tmp_path / "q.jsonl",
-            tmp_path / "reports",
-            "--embedder",
-            "fake",
-            "--keyword-method",
-            "bigram",
+    # argparse の choices の誤りは、main の戻り値ではなく、SystemExit(2) になる
+    with pytest.raises(SystemExit) as raised:
+        cli.main(
+            _search_args(
+                tmp_path / "c.jsonl",
+                tmp_path / "q.jsonl",
+                tmp_path / "reports",
+                "--embedder",
+                "fake",
+                "--keyword-method",
+                "bigram",
+            )
         )
-    )
 
-    assert code == 2
+    assert raised.value.code == 2
     assert "--keyword-method" in capsys.readouterr().err
