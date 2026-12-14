@@ -157,3 +157,25 @@ async def test_two_runs_at_once_do_not_share_a_database(database_url: str) -> No
         async with open_pgroonga_keyword_ranker(database_url, _DOCUMENTS[1:2]) as second:
             assert await first("医者") == [UUID(int=1)]
             assert await second("医者") == [UUID(int=2)]
+
+
+async def test_the_mecab_tokenizer_splits_words_instead_of_character_pairs(
+    database_url: str,
+) -> None:
+    async with open_pgroonga_keyword_ranker(
+        database_url, _DOCUMENTS, tokenizer="TokenMecab"
+    ) as rank:
+        # 形態素解析なので、「京都」は、「東京都」(東京 + 都)に当たらない。
+        # 2 つ組(既定)の偽陽性が消える
+        assert await rank("京都") == [UUID(int=5)]
+        # 「歯医者」は 1 語として分かれるので、「医者」は、「歯医者」に当たらない
+        assert await rank("医者") == [UUID(int=2)]
+        # 助詞を含む質問は、語に分かれて、当たる
+        assert await rank("牛乳を") == [UUID(int=3)]
+
+
+async def test_the_default_tokenizer_is_unchanged_when_none_is_given(
+    database_url: str,
+) -> None:
+    async with open_pgroonga_keyword_ranker(database_url, _DOCUMENTS, tokenizer=None) as rank:
+        assert await rank("京都") == [UUID(int=4), UUID(int=5)]

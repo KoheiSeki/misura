@@ -739,11 +739,13 @@ def test_main_rejects_sudachi_without_the_library_before_reading_anything(
     assert list(reports_dir.glob("*")) == []
 
 
+@pytest.mark.parametrize("method", ["pgroonga", "pgroonga-mecab"])
 def test_main_rejects_pgroonga_without_a_database_url(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     clear_settings: None,
+    method: str,
 ) -> None:
     monkeypatch.setenv("MISURA_DATABASE_URL", "")
     reports_dir = tmp_path / "reports"
@@ -756,7 +758,7 @@ def test_main_rejects_pgroonga_without_a_database_url(
             "--embedder",
             "fake",
             "--keyword-method",
-            "pgroonga",
+            method,
         )
     )
 
