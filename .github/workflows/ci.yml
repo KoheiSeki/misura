@@ -40,7 +40,7 @@ jobs:
       - run: uv sync --project apps/api --frozen --python 3.14
       - run: uv run --project apps/api ruff format --check apps/api/src apps/api/tests scripts
       - run: uv run --project apps/api ruff check apps/api/src apps/api/tests scripts
-      - run: uv run --project apps/api ty check apps/api/src
+      - run: uv run --project apps/api ty check --project apps/api apps/api/src
       - run: uv run --project apps/api pytest apps/api/tests
       - run: uv run --project apps/api python scripts/export_openapi.py
       - run: pnpm --filter @misura/api-client generate
