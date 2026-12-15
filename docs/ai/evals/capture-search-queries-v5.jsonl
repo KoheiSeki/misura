@@ -1,0 +1,37 @@
+{"queryId": "q-201", "query": "町内会の清掃", "relevantDocIds": ["doc-146"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-202", "query": "新しいパソコンの設定", "relevantDocIds": ["doc-147"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-203", "query": "河川敷の散歩", "relevantDocIds": ["doc-148"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-204", "query": "過去問", "relevantDocIds": ["doc-149"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-205", "query": "母への誕生日プレゼント", "relevantDocIds": ["doc-150"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-206", "query": "車のオイル交換", "relevantDocIds": ["doc-151"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-207", "query": "データベースの索引の発表", "relevantDocIds": ["doc-152"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-208", "query": "余った野菜でスープ", "relevantDocIds": ["doc-153"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-209", "query": "二次会の幹事", "relevantDocIds": ["doc-154"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-210", "query": "雨で電車が遅れた", "relevantDocIds": ["doc-155"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-211", "query": "血圧", "relevantDocIds": ["doc-156"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-212", "query": "実家からの荷物", "relevantDocIds": ["doc-157"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-213", "query": "本棚の組み立て", "relevantDocIds": ["doc-158"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-214", "query": "ジムの月会費", "relevantDocIds": ["doc-159", "doc-036"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-215", "query": "山本さんとの納期の打ち合わせ", "relevantDocIds": ["doc-160"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-216", "query": "家計の見直し", "relevantDocIds": ["doc-161"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-217", "query": "運動会のリレー", "relevantDocIds": ["doc-162"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-218", "query": "水漏れの修理", "relevantDocIds": ["doc-163"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-219", "query": "読書会", "relevantDocIds": ["doc-164"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-220", "query": "新幹線の切符", "relevantDocIds": ["doc-165", "doc-071"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-221", "query": "洗濯物", "relevantDocIds": ["doc-166", "doc-025", "doc-092"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-222", "query": "佐々木さん", "relevantDocIds": ["doc-167"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-223", "query": "ギターの弦", "relevantDocIds": ["doc-168"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-224", "query": "郷土史", "relevantDocIds": ["doc-169"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-225", "query": "ドラッグストアで買ったもの", "relevantDocIds": ["doc-170"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-226", "query": "ホテルにドライヤーがあるか確認", "relevantDocIds": ["doc-171"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-227", "query": "寝不足の原因", "relevantDocIds": ["doc-172"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-228", "query": "カフェで原稿", "relevantDocIds": ["doc-173"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-229", "query": "サブスクを解約した", "relevantDocIds": ["doc-174"], "tags": ["holdout", "ho-notation"]}
+{"queryId": "q-230", "query": "祖父の写真", "relevantDocIds": ["doc-175"], "tags": ["holdout", "ho-direct"]}
+{"queryId": "q-231", "query": "自分の健康診断で言われたこと", "relevantDocIds": ["doc-156"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-232", "query": "固定費を減らす", "relevantDocIds": ["doc-161"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-233", "query": "実家に感謝を伝えた", "relevantDocIds": ["doc-157"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-234", "query": "仕事の相談に乗った", "relevantDocIds": ["doc-167"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-235", "query": "家の修繕を自分でやった", "relevantDocIds": ["doc-163"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-236", "query": "悪天候で通勤に苦労した", "relevantDocIds": ["doc-155"], "tags": ["holdout", "ho-paraphrase"]}
+{"queryId": "q-237", "query": "組立", "relevantDocIds": ["doc-158"], "tags": ["holdout", "ho-notation"]}

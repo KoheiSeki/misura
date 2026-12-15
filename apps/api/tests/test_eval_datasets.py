@@ -526,3 +526,28 @@ def test_search_dataset_v4_false_positive_queries_leave_the_look_alikes_out() ->
         for doc_id in query.relevant_doc_ids:
             assert look_alike not in text_by_id[doc_id], (query.query, doc_id)
     assert checked == len(look_alikes)
+
+
+def test_search_dataset_v5_is_a_holdout_added_after_the_weights_were_chosen() -> None:
+    v4_corpus, v4_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v4.jsonl",
+        EVALS_DIR / "capture-search-queries-v4.jsonl",
+    )
+    v5_corpus, v5_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v5.jsonl",
+        EVALS_DIR / "capture-search-queries-v5.jsonl",
+    )
+
+    # 文書は、v4 の末尾に足す。質問は、重みの選択に使っていない、新しいものだけ
+    assert v5_corpus.cases[: len(v4_corpus.cases)] == v4_corpus.cases
+    assert len(v5_corpus.cases) - len(v4_corpus.cases) >= 30
+    assert len(v5_queries.cases) >= 30
+    assert all("holdout" in query.tags for query in v5_queries.cases)
+
+    v4_query_texts = {query.query for query in v4_queries.cases}
+    v4_query_ids = {query.query_id for query in v4_queries.cases}
+    assert all(query.query not in v4_query_texts for query in v5_queries.cases)
+    assert all(query.query_id not in v4_query_ids for query in v5_queries.cases)
+
+    paraphrases = [query for query in v5_queries.cases if "ho-paraphrase" in query.tags]
+    assert len(paraphrases) >= 5
