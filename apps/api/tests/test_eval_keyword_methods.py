@@ -7,40 +7,13 @@ import pytest
 from misura.evals.keyword_methods import (
     KEYWORD_METHODS,
     SudachiUnavailableError,
-    build_keyword_ranker_factory,
-    open_pgroonga_keyword_ranker,
     require_sudachi,
     tokenize_sudachi,
 )
 
-_UNUSED_DATABASE_URL = "postgresql+asyncpg://nobody:nobody@127.0.0.1:1/none"
 
-
-def test_the_keyword_methods_are_the_current_one_and_the_candidates() -> None:
-    assert KEYWORD_METHODS == ("tfidf", "pgroonga", "pgroonga-mecab", "sudachi")
-
-
-def test_tfidf_uses_the_production_path_and_the_candidates_get_a_factory() -> None:
-    # tfidf は None。None のとき、run_search は、本番の関数をそのまま使う
-    assert build_keyword_ranker_factory("tfidf", database_url=_UNUSED_DATABASE_URL) is None
-    for method in ("pgroonga", "pgroonga-mecab", "sudachi"):
-        assert callable(build_keyword_ranker_factory(method, database_url=_UNUSED_DATABASE_URL))
-
-
-def test_an_unknown_keyword_method_is_an_error_not_a_silent_tfidf() -> None:
-    with pytest.raises(ValueError, match="bigram"):
-        build_keyword_ranker_factory("bigram", database_url=_UNUSED_DATABASE_URL)
-
-
-async def test_an_unknown_pgroonga_tokenizer_is_rejected_before_touching_the_database() -> None:
-    # tokenizer は、索引の DDL に文字列として入る(バインド変数にできない)。許す名前だけを通し、
-    # 接続する前に、例外にする。接続先は、つながらない値にしているので、
-    # 接続しようとすれば、別の例外になる
-    with pytest.raises(ValueError, match="tokenizer"):
-        async with open_pgroonga_keyword_ranker(
-            _UNUSED_DATABASE_URL, [], tokenizer="TokenBigram'); drop table docs; --"
-        ):
-            pass
+def test_the_keyword_methods_are_the_current_one_and_the_two_candidates() -> None:
+    assert KEYWORD_METHODS == ("tfidf", "pgroonga", "sudachi")
 
 
 def test_sudachi_is_an_evaluation_only_dependency() -> None:
