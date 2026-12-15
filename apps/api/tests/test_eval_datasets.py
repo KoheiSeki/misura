@@ -442,3 +442,112 @@ def test_search_dataset_v3_false_positive_queries_leave_the_look_alikes_out() ->
         for doc_id in query.relevant_doc_ids:
             assert look_alike not in text_by_id[doc_id], (query.query, doc_id)
     assert checked == len(look_alikes)
+
+
+_V4_CATEGORIES = frozenset(
+    {
+        "lt-conjugation",
+        "lt-compound",
+        "lt-okurigana",
+        "lt-long-vowel",
+        "lt-false-positive",
+        "lt-detail",
+        "lt-natural",
+        "lt-paraphrase",
+    }
+)
+
+
+def _load_v3_and_v4() -> tuple[Any, Any, Any, Any]:
+    v3_corpus, v3_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v3.jsonl",
+        EVALS_DIR / "capture-search-queries-v3.jsonl",
+    )
+    v4_corpus, v4_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v4.jsonl",
+        EVALS_DIR / "capture-search-queries-v4.jsonl",
+    )
+    return v3_corpus, v3_queries, v4_corpus, v4_queries
+
+
+def test_search_dataset_v4_keeps_v3_and_adds_long_documents_and_queries() -> None:
+    v3_corpus, v3_queries, v4_corpus, v4_queries = _load_v3_and_v4()
+
+    # v3 は、書き換えない。v4 は、その末尾に足したもの
+    assert v4_corpus.cases[: len(v3_corpus.cases)] == v3_corpus.cases
+    assert v4_queries.cases[: len(v3_queries.cases)] == v3_queries.cases
+
+    added_docs = v4_corpus.cases[len(v3_corpus.cases) :]
+    assert len(added_docs) >= 30
+    lengths = sorted(len(case.text) for case in added_docs)
+    # 長文の評価: v3 の文書は平均 12 文字(最長 22 文字)。足す文書は、すべて 60 文字以上
+    assert lengths[0] >= 60
+    assert lengths[len(lengths) // 2] >= 80
+
+    added_queries = v4_queries.cases[len(v3_queries.cases) :]
+    assert len(added_queries) >= 24
+    assert all("long-text" in query.tags for query in added_queries)
+    counts = Counter(tag for query in added_queries for tag in query.tags if tag in _V4_CATEGORIES)
+    assert set(counts) == _V4_CATEGORIES
+    assert all(count >= 3 for count in counts.values()), counts
+
+
+def test_search_dataset_v4_new_documents_do_not_change_the_v3_answers() -> None:
+    # 足した文書は、v3 の質問の正解を変えない。v3 の質問の語(助詞を除く)が、足した文書に
+    # 出てこないことで確かめる。例外は「リス」だけ。「リスニング」「リスト」は、リスと別の語で、
+    # v3 でも「リスト」を、正解に入れていない(偽陽性の罠として、そのまま残す)
+    v3_corpus, v3_queries, v4_corpus, _ = _load_v3_and_v4()
+    added_docs = v4_corpus.cases[len(v3_corpus.cases) :]
+    allowed = {"リス"}
+
+    for query in v3_queries.cases:
+        core = query.query.rstrip("はをのがにでと")
+        if core in allowed:
+            continue
+        for case in added_docs:
+            assert core not in case.text, (query.query, case.doc_id)
+
+
+def test_search_dataset_v4_false_positive_queries_leave_the_look_alikes_out() -> None:
+    corpus, queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v4.jsonl",
+        EVALS_DIR / "capture-search-queries-v4.jsonl",
+    )
+    text_by_id = {case.doc_id: case.text for case in corpus.cases}
+    look_alikes = {"海老": "海老名", "大学": "大学芋", "桜": "桜木町"}
+
+    checked = 0
+    for query in queries.cases:
+        look_alike = look_alikes.get(query.query)
+        if look_alike is None or "lt-false-positive" not in query.tags:
+            continue
+        checked += 1
+        assert any(look_alike in text for text in text_by_id.values()), query.query
+        for doc_id in query.relevant_doc_ids:
+            assert look_alike not in text_by_id[doc_id], (query.query, doc_id)
+    assert checked == len(look_alikes)
+
+
+def test_search_dataset_v5_is_a_holdout_added_after_the_weights_were_chosen() -> None:
+    v4_corpus, v4_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v4.jsonl",
+        EVALS_DIR / "capture-search-queries-v4.jsonl",
+    )
+    v5_corpus, v5_queries = load_search_dataset(
+        EVALS_DIR / "capture-search-corpus-v5.jsonl",
+        EVALS_DIR / "capture-search-queries-v5.jsonl",
+    )
+
+    # 文書は、v4 の末尾に足す。質問は、重みの選択に使っていない、新しいものだけ
+    assert v5_corpus.cases[: len(v4_corpus.cases)] == v4_corpus.cases
+    assert len(v5_corpus.cases) - len(v4_corpus.cases) >= 30
+    assert len(v5_queries.cases) >= 30
+    assert all("holdout" in query.tags for query in v5_queries.cases)
+
+    v4_query_texts = {query.query for query in v4_queries.cases}
+    v4_query_ids = {query.query_id for query in v4_queries.cases}
+    assert all(query.query not in v4_query_texts for query in v5_queries.cases)
+    assert all(query.query_id not in v4_query_ids for query in v5_queries.cases)
+
+    paraphrases = [query for query in v5_queries.cases if "ho-paraphrase" in query.tags]
+    assert len(paraphrases) >= 5
