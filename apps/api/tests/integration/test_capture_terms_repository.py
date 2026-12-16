@@ -241,3 +241,48 @@ async def test_deleting_a_capture_deletes_its_terms(session: AsyncSession) -> No
 
     assert await repo.count_term_documents(user_id) == 0
     assert await repo.find_term_postings(user_id, terms=["牛乳"]) == {}
+
+
+async def test_replacing_the_terms_of_one_capture_leaves_every_other_capture_alone(
+    session: AsyncSession,
+) -> None:
+    owner = await _user(session)
+    other = await _user(session)
+    repo = CaptureRepository(session)
+    target = await _capture(repo, owner)
+    sibling = await _capture(repo, owner, "卵を買う")
+    stranger = await _capture(repo, other)
+    for user_id, capture in ((owner, target), (owner, sibling), (other, stranger)):
+        await repo.save_capture_terms(
+            user_id, capture_id=capture.id, tokenizer_version=_VERSION, term_counts={"買う": 1}
+        )
+
+    # 版が変わり、target だけが作り直される。同じ利用者の別の記録と、他の利用者の記録の語は残る
+    await repo.save_capture_terms(
+        owner, capture_id=target.id, tokenizer_version=_OTHER_VERSION, term_counts={"牛乳": 1}
+    )
+
+    assert await repo.find_term_postings(owner, terms=["買う", "牛乳"]) == {
+        "買う": {sibling.id: 1},
+        "牛乳": {target.id: 1},
+    }
+    assert await repo.find_term_postings(other, terms=["買う"]) == {"買う": {stranger.id: 1}}
+
+
+async def test_two_captures_with_the_same_text_both_get_their_terms(session: AsyncSession) -> None:
+    # 同じ利用者が、同じ本文を 2 回記録することは、ありうる。本文の hash と版が同じでも、
+    # capture ごとに保存する(別の記録の語の表を、保存済みと見なさない)
+    user_id = await _user(session)
+    repo = CaptureRepository(session)
+    first = await _capture(repo, user_id, "牛乳を買う")
+    second = await _capture(repo, user_id, "牛乳を買う")
+
+    for capture in (first, second):
+        assert await repo.save_capture_terms(
+            user_id, capture_id=capture.id, tokenizer_version=_VERSION, term_counts={"牛乳": 1}
+        )
+
+    assert await repo.find_term_postings(user_id, terms=["牛乳"]) == {
+        "牛乳": {first.id: 1, second.id: 1}
+    }
+    assert await repo.count_term_documents(user_id) == 2

@@ -2,12 +2,12 @@ from collections.abc import Mapping
 from uuid import UUID
 
 import pytest
+from misura.modules.captures.search_terms import count_terms, rank_by_stored_terms
 
 from misura.ai.tokens import tokenize_text
 from misura.evals.constants import EVAL_USER_ID
 from misura.modules.captures.constants import CAPTURE_STATUS_COMPLETED
 from misura.modules.captures.search import SearchDocument, rank_capture_by_keyword
-from misura.modules.captures.search_terms import count_terms, rank_by_stored_terms
 
 
 def _document(number: int, text: str) -> SearchDocument:
@@ -53,7 +53,17 @@ def test_count_terms_uses_the_given_tokenizer() -> None:
 
 @pytest.mark.parametrize(
     "query",
-    ["医者", "歯医者の予約", "牛乳を", "京都", "見つからない語", "牛乳 牛乳", "予約 予約 医者", "!!!", ""],
+    [
+        "医者",
+        "歯医者の予約",
+        "牛乳を",
+        "京都",
+        "見つからない語",
+        "牛乳 牛乳",
+        "予約 予約 医者",
+        "!!!",
+        "",
+    ],
 )
 def test_stored_terms_rank_the_same_as_the_current_keyword_search(query: str) -> None:
     # 保存した語で点を付けても、今の `rank_capture_by_keyword`(語を、そのつど求める)と、
