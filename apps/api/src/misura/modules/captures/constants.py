@@ -52,3 +52,5 @@ TODAY_DEFAULT_LIMIT = 5
 
 CaptureSearchMode = Literal["keyword", "semantic", "hybrid"]
 CAPTURE_SEARCH_MODES: tuple[str, ...] = get_args(CaptureSearchMode)
+
+CAPTURE_TERMS_TOKENIZER_VERSION = "sudachi-a-20261015"

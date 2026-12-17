@@ -69,3 +69,25 @@ class CaptureEmbeddingModel(Base):
     embedding_version: Mapped[str] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CaptureTermSetModel(Base):
+    __tablename__ = "capture_term_sets"
+    __table_args__ = {"schema": "app"}  # noqa: RUF012
+
+    capture_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column()
+    content_hash: Mapped[str] = mapped_column()
+    tokenizer_version: Mapped[str] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CaptureTermModel(Base):
+    __tablename__ = "capture_terms"
+    __table_args__ = {"schema": "app"}  # noqa: RUF012
+
+    capture_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column()
+    term: Mapped[str] = mapped_column(primary_key=True)
+    term_count: Mapped[int] = mapped_column()

@@ -6,7 +6,7 @@
 実行は、設定(`.env.local`)を読むため、`apps/api` で行う。
 
     cd apps/api
-    uv run --group eval python ../../scripts/measure_keyword_latency.py --output <markdown のパス>
+    uv run python ../../scripts/measure_keyword_latency.py --output <markdown のパス>
 
 `--corpus` と `--queries` で、元にする評価データを選ぶ。`--min-length` を付けると、その文字数以上の
 文書だけを、疑似文書の元にする(長文の測定は、v4 と `--min-length 60`)。

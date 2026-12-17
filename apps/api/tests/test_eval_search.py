@@ -1,7 +1,6 @@
 import hashlib
 import json
 import math
-import sys
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -697,8 +696,6 @@ def test_main_records_the_default_keyword_method(tmp_path: Path) -> None:
 
 
 def test_main_measures_the_sudachi_method_and_labels_the_report(tmp_path: Path) -> None:
-    pytest.importorskip("sudachipy")
-    pytest.importorskip("sudachidict_core")
     corpus, queries = _search_files(tmp_path)
     reports_dir = tmp_path / "reports"
 
@@ -714,29 +711,6 @@ def test_main_measures_the_sudachi_method_and_labels_the_report(tmp_path: Path) 
     assert report["metadata"]["keyword_method"] == "sudachi"
     assert report["metadata"]["label"] == f"fake-{CAPTURE_EMBED_DIMENSIONS}d-sudachi"
     assert report["metrics"]["keyword"]["recall_at_5"] is not None
-
-
-def test_main_rejects_sudachi_without_the_library_before_reading_anything(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setitem(sys.modules, "sudachipy", None)
-    reports_dir = tmp_path / "reports"
-
-    code = cli.main(
-        _search_args(
-            tmp_path / "missing-corpus.jsonl",
-            tmp_path / "q.jsonl",
-            reports_dir,
-            "--embedder",
-            "fake",
-            "--keyword-method",
-            "sudachi",
-        )
-    )
-
-    assert code == 2
-    assert "--group eval" in capsys.readouterr().err
-    assert list(reports_dir.glob("*")) == []
 
 
 def test_main_rejects_pgroonga_without_a_database_url(

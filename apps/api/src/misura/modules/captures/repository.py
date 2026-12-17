@@ -1,10 +1,10 @@
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, tuple_, update
+from sqlalchemy import delete, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from misura.ai.embedding import Embedding
@@ -22,6 +22,8 @@ from misura.modules.captures.models import (
     CaptureEmbeddingModel,
     CaptureModel,
     CaptureScenarioModel,
+    CaptureTermModel,
+    CaptureTermSetModel,
 )
 from misura.modules.captures.policies import ScenarioProposal
 from misura.modules.captures.search import SearchDocument
@@ -633,7 +635,7 @@ class CaptureRepository:
             )
 
         if embedding is not None:
-            content_hash = hashlib.sha256(row.raw_text.encode("utf-8")).hexdigest()
+            content_hash = _content_hash(row.raw_text)
             existing = await self._session.get(CaptureEmbeddingModel, row.id)
             if existing is None:
                 self._session.add(
@@ -737,9 +739,207 @@ class CaptureRepository:
         stmt = select(CaptureEmbeddingModel).where(
             CaptureEmbeddingModel.capture_id == capture_id,
             CaptureEmbeddingModel.user_id == user_id,
-            CaptureEmbeddingModel.content_hash == hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            CaptureEmbeddingModel.content_hash == _content_hash(text),
         )
         return await self._session.scalar(stmt) is not None
+
+    async def save_capture_terms(
+        self,
+        user_id: UUID,
+        *,
+        capture_id: UUID,
+        tokenizer_version: str,
+        term_counts: Mapping[str, int],
+    ) -> bool:
+        """所有者の Capture について、本文を語に分けた結果を保存する。
+
+        keyword 検索が、検索のたびに全文書を語に分け直さずに済むよう、語を書き込み時に
+        1 回だけ求めて保存する。語が 1 つも無い本文(記号だけ)も、語の表の行は作る。
+        idf の分母(完了した記録の数)に、その本文も数えるため。
+
+        本文の sha256 と分け方の版が、保存済みの行と同じなら、何も変えない。どちらかが
+        違えば、古い語を消して入れ直す。同じ内容を何度保存しても、結果が変わらないので、
+        job の再試行で呼ばれても、二重にならない。本文の hash は、`captures.raw_text` から
+        求める。呼び出し側が渡す語は、同じ本文から作ったものとする。
+
+        Args:
+            user_id: 所有者。別ユーザーの Capture には保存しない。
+            capture_id: Capture の id。
+            tokenizer_version: 語に分けた方式の版。作り直しの判定に使う。
+            term_counts: 語から、本文での出現回数への対応。空でもよい。
+
+        Returns:
+            保存した(または、すでに同じ内容が保存されていた)ときは True。Capture が
+            存在しない、または所有者が違うときは False。
+        """
+
+        raw_text = await self._get_raw_text(user_id, capture_id=capture_id)
+        if raw_text is None:
+            return False
+
+        content_hash = _content_hash(raw_text)
+        term_set = await self._session.get(CaptureTermSetModel, capture_id)
+        if term_set is None:
+            self._session.add(
+                CaptureTermSetModel(
+                    capture_id=capture_id,
+                    user_id=user_id,
+                    content_hash=content_hash,
+                    tokenizer_version=tokenizer_version,
+                )
+            )
+        elif (
+            term_set.content_hash == content_hash
+            and term_set.tokenizer_version == tokenizer_version
+        ):
+            return True
+        else:
+            await self._session.execute(
+                delete(CaptureTermModel).where(
+                    CaptureTermModel.capture_id == capture_id,
+                )
+            )
+            term_set.content_hash = content_hash
+            term_set.tokenizer_version = tokenizer_version
+            term_set.updated_at = func.now()
+        await self._session.flush()
+
+        if term_counts:
+            await self._session.execute(
+                insert(CaptureTermModel),
+                [
+                    {
+                        "capture_id": capture_id,
+                        "user_id": user_id,
+                        "term": term,
+                        "term_count": term_count,
+                    }
+                    for term, term_count in term_counts.items()
+                ],
+            )
+        return True
+
+    async def has_current_capture_terms(
+        self, user_id: UUID, *, capture_id: UUID, tokenizer_version: str
+    ) -> bool:
+        """語の表が、今の本文と今の分け方の版で作られているか確かめる。
+
+        本文か版が変わっていれば、語を作り直す必要がある。service が、語を求める前に呼び、
+        同じなら、解析を省くために使う(`has_same_content_embedding` と同じ位置づけ)。
+
+        Args:
+            user_id: 所有者。
+            capture_id: Capture の id。
+            tokenizer_version: 今の分け方の版。
+
+        Returns:
+            本文の sha256 と版が、保存済みの語の表と同じなら True。語の表が無い、または
+            どちらかが違えば False。
+        """
+
+        raw_text = await self._get_raw_text(user_id, capture_id=capture_id)
+        if raw_text is None:
+            return False
+        content_hash = _content_hash(raw_text)
+        capture_term_set = await self._session.scalar(
+            select(CaptureTermSetModel.capture_id).where(
+                CaptureTermSetModel.capture_id == capture_id,
+                CaptureTermSetModel.user_id == user_id,
+                CaptureTermSetModel.content_hash == content_hash,
+                CaptureTermSetModel.tokenizer_version == tokenizer_version,
+            )
+        )
+        return capture_term_set is not None
+
+    async def count_term_documents(self, user_id: UUID) -> int:
+        """語の表がある、所有者の Capture の数を返す(idf の分母 N)。
+
+        TF-IDF の idf は、「その語を含む記録の割合」で決まる。分母は、検索の対象になる
+        記録の数で、語が 1 つも無い記録も含む。数えないと、今の検索(`rank_capture_by_keyword`)
+        と idf が変わり、順位が入れ替わりうる。ほかの利用者の記録は数えない。他人が記録を
+        増やしただけで、自分の結果の順位が変わらないようにするため。
+
+        Args:
+            user_id: 所有者。
+
+        Returns:
+            語の表の行数。
+        """
+
+        stmt = (
+            select(func.count())
+            .select_from(CaptureTermSetModel)
+            .where(CaptureTermSetModel.user_id == user_id)
+        )
+        return (await self._session.execute(stmt)).scalar_one()
+
+    async def find_term_postings(
+        self, user_id: UUID, *, terms: Sequence[str]
+    ) -> dict[str, dict[UUID, int]]:
+        """質問の語ごとに、その語を含む Capture と出現回数を返す(転置索引の引き当て)。
+
+        点の計算は、ここではしない。SQL で計算すると、浮動小数点の丸めの違いで、同点に近い
+        記録の順が、今の検索と入れ替わりうるため。DB は、語の引き当てだけを受け持ち、点の
+        計算は Python の `rank_by_stored_terms` に任せる。ある語の df(その語を含む記録の
+        数)は、返した辞書の長さから求まる。
+
+        Args:
+            user_id: 所有者。他人の記録の語は返さない。
+            terms: 引き当てる語。重複があっても、結果には 1 回だけ入る。空なら、DB には
+                問い合わせない。
+
+        Returns:
+            語から、`{capture_id: 出現回数}` への対応。どの記録にも無い語は、キーに入らない。
+        """
+
+        if not terms:
+            return {}
+
+        stmt = select(
+            CaptureTermModel.capture_id, CaptureTermModel.term, CaptureTermModel.term_count
+        ).where(CaptureTermModel.user_id == user_id, CaptureTermModel.term.in_(terms))
+        postings: dict[str, dict[UUID, int]] = {}
+        for capture_id, term, term_count in await self._session.execute(stmt):
+            postings.setdefault(term, {})[capture_id] = term_count
+        return postings
+
+    async def _get_raw_text(self, user_id: UUID, *, capture_id: UUID) -> str | None:
+        """所有者の Capture の本文だけを読む。
+
+        語の表の保存と照合が、本文の hash を求めるために使う。`get_by_id` は、scenario も
+        読んで `Capture` を組み立てるので、本文だけが要るときは、この読み方のほうが軽い。
+        所有者の条件を含めるのは、別ユーザーの本文を、読まないため。
+
+        Args:
+            user_id: 所有者。
+            capture_id: Capture の id。
+
+        Returns:
+            本文。存在しない、または所有者が違うときは None。
+        """
+
+        return await self._session.scalar(
+            select(CaptureModel.raw_text).where(
+                CaptureModel.id == capture_id, CaptureModel.user_id == user_id
+            )
+        )
+
+
+def _content_hash(text: str) -> str:
+    """本文の内容を表す hash を返す。embedding と語の表が、作り直しの要否を判定するのに使う。
+
+    保存済みの `content_hash` と比べて、本文が変わったかを調べる。求め方を 1 か所に
+    まとめるのは、書き込みと照合で、求め方が食い違うと、同じ本文を「違う」と判断して
+    作り直し続けてしまうため。
+
+    Args:
+        text: 本文。`captures.raw_text` と同じものを渡す。
+
+    Returns:
+        本文を UTF-8 で符号化した、SHA-256 の 16 進(64 文字)。
+    """
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _to_capture(row: CaptureModel, scenario_row: CaptureScenarioModel | None = None) -> Capture:

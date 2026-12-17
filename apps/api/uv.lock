@@ -435,6 +435,8 @@ dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
+    { name = "sudachidict-core" },
+    { name = "sudachipy" },
     { name = "typesafe-sdk" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -446,10 +448,6 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
     { name = "ty" },
-]
-eval = [
-    { name = "sudachidict-core" },
-    { name = "sudachipy" },
 ]
 
 [package.metadata]
@@ -466,6 +464,8 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0,<3" },
     { name = "structlog", specifier = ">=26.1.0" },
+    { name = "sudachidict-core", specifier = "==20261015" },
+    { name = "sudachipy", specifier = ">=0.7,<0.8" },
     { name = "typesafe-sdk", specifier = ">=0.7,<1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.37,<1" },
 ]
@@ -477,10 +477,6 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=1.2,<2" },
     { name = "ruff", specifier = ">=0.13,<1" },
     { name = "ty", specifier = ">=0.0.1a20,<1" },
-]
-eval = [
-    { name = "sudachidict-core", specifier = "==20261015" },
-    { name = "sudachipy", specifier = ">=0.7,<0.8" },
 ]
 
 [[package]]

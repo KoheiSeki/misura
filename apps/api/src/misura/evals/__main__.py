@@ -50,9 +50,7 @@ from misura.evals.datasets import (
 )
 from misura.evals.keyword_methods import (
     KEYWORD_METHODS,
-    SudachiUnavailableError,
     build_keyword_ranker_factory,
-    require_sudachi,
 )
 from misura.evals.report import (
     RunMetadata,
@@ -536,11 +534,6 @@ def _missing_keyword_method_requirement(args: argparse.Namespace) -> str | None:
         足りないものと、その直し方を含む理由。tfidf は何も要らないので、常に None。
     """
 
-    if args.keyword_method == "sudachi":
-        try:
-            require_sudachi()
-        except SudachiUnavailableError as error:
-            return str(error)
     if args.keyword_method == "pgroonga" and not get_settings().database_url.strip():
         return "MISURA_DATABASE_URL is required for --keyword-method pgroonga"
     return None

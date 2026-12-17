@@ -1,6 +1,9 @@
+import tomllib
+from pathlib import Path
+
 import pytest
 
-from misura.ai.tokens import tokenize_text
+from misura.ai.tokens import tokenize_sudachi, tokenize_text
 
 
 @pytest.mark.parametrize(
@@ -62,3 +65,45 @@ def test_tokenize_text_makes_latin_words_searchable(text: str, expected: list[st
 def test_tokenize_text_splits_a_hyphenated_word() -> None:
     # 既知の限界: ハイフンで 2 語に分かれるので、「wifi」とは一致しない
     assert tokenize_text("Wi-Fi のパスワード") == ["wi", "fi", "の", "パスワード"]
+
+
+def test_sudachi_drops_particles_and_keeps_the_words() -> None:
+    assert tokenize_sudachi("牛乳を買う") == ["牛乳", "買う"]
+    assert tokenize_sudachi("歯医者の予約") == ["歯", "医者", "予約"]
+
+
+def test_sudachi_splits_a_compound_so_that_a_part_matches() -> None:
+    # 「医者」で「歯医者」に当たる(A の分け方では、別の語)。「京都」は「東京都」に当たらない
+    assert "医者" in tokenize_sudachi("歯医者の予約")
+    assert "京都" not in tokenize_sudachi("東京都の手続き")
+    assert tokenize_sudachi("東京都") == ["東京", "都"]
+
+
+def test_sudachi_uses_the_base_form_and_the_normalized_spelling() -> None:
+    assert tokenize_sudachi("書いた") == ["書く"]
+    assert tokenize_sudachi("振込み") == tokenize_sudachi("振り込み")
+    assert tokenize_sudachi("打合せ") == tokenize_sudachi("打ち合わせ")
+    assert tokenize_sudachi("サーバ") == tokenize_sudachi("サーバー")
+
+
+def test_sudachi_normalizes_width_and_case_like_the_current_method() -> None:
+    assert tokenize_sudachi("ﾗﾝﾁ") == ["ランチ"]
+    assert tokenize_sudachi("Wi-Fi") == ["wi-fi"]
+
+
+def test_sudachi_keeps_numbers_and_drops_spaces_and_symbols() -> None:
+    assert tokenize_sudachi("ランチ 1200 円") == ["ランチ", "1200", "円"]
+    assert tokenize_sudachi("!!! ???") == []
+    assert tokenize_sudachi("") == []
+
+
+def test_sudachi_is_a_production_dependency() -> None:
+    # 語を書き込み時に求めて保存するので、API と worker が、辞書を読む。評価専用ではない
+    pyproject = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    )
+
+    main = " ".join(pyproject["project"]["dependencies"]).lower()
+
+    assert "sudachipy" in main
+    assert "sudachidict-core==" in main  # 辞書の版を固定する(分け方が、版で変わるため)
