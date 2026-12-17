@@ -1,13 +1,17 @@
 from collections.abc import Mapping
+from importlib.metadata import version
 from uuid import UUID
 
 import pytest
-from misura.modules.captures.search_terms import count_terms, rank_by_stored_terms
 
 from misura.ai.tokens import tokenize_text
 from misura.evals.constants import EVAL_USER_ID
-from misura.modules.captures.constants import CAPTURE_STATUS_COMPLETED
+from misura.modules.captures.constants import (
+    CAPTURE_STATUS_COMPLETED,
+    CAPTURE_TERMS_TOKENIZER_VERSION,
+)
 from misura.modules.captures.search import SearchDocument, rank_capture_by_keyword
+from misura.modules.captures.search_terms import count_terms, rank_by_stored_terms
 
 
 def _document(number: int, text: str) -> SearchDocument:
@@ -96,3 +100,9 @@ def test_a_document_without_terms_still_counts_in_the_corpus_size() -> None:
 def test_no_query_terms_or_an_empty_corpus_return_nothing() -> None:
     assert rank_by_stored_terms([], postings=_postings(_TEXTS), corpus_size=len(_TEXTS)) == []
     assert rank_by_stored_terms(["医者"], postings={}, corpus_size=0) == []
+
+
+def test_the_tokenizer_version_follows_the_installed_dictionary() -> None:
+    # 辞書を上げると、分け方が変わりうる。版に辞書の版を含めておけば、上げたときに、定数を
+    # 直さない限り、このテストが落ちる。直さずに上げると、古い語が「最新」に見えてしまう
+    assert version("sudachidict-core") in CAPTURE_TERMS_TOKENIZER_VERSION
