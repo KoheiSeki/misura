@@ -6,7 +6,7 @@
 実行は、設定(`.env.local`)を読むため、`apps/api` で行う。
 
     cd apps/api
-    uv run --group eval python ../../scripts/measure_keyword_latency.py --output <markdown のパス>
+    uv run python ../../scripts/measure_keyword_latency.py --output <markdown のパス>
 
 `--corpus` と `--queries` で、元にする評価データを選ぶ。`--min-length` を付けると、その文字数以上の
 文書だけを、疑似文書の元にする(長文の測定は、v4 と `--min-length 60`)。
@@ -49,9 +49,7 @@ P95_LIMIT_MS = {5_000: 100.0, 20_000: 500.0}
 Ranker = Callable[[str], Awaitable[list[UUID]]]
 
 
-def build_documents(
-    count: int, texts: Sequence[str], rng: random.Random
-) -> list[SearchDocument]:
+def build_documents(count: int, texts: Sequence[str], rng: random.Random) -> list[SearchDocument]:
     """v3 の文書から 1 から 2 件を選んで連ねた、疑似文書を `count` 件作る。
 
     実在しない文を一から作ると、語の分布が実データと離れる。v3 の本文をそのまま連ねて、
@@ -156,9 +154,7 @@ def stored_terms_rankers(
     return scan, rank_by_index
 
 
-async def run(
-    output: Path, corpus_path: Path, queries_path: Path, min_length: int
-) -> None:
+async def run(output: Path, corpus_path: Path, queries_path: Path, min_length: int) -> None:
     """全方式、全件数を測り、結果の表を書く。"""
 
     corpus, queries_dataset = load_search_dataset(corpus_path, queries_path)
@@ -217,9 +213,7 @@ async def run(
     print(output)
 
 
-def _row(
-    method: str, count: int, samples: list[float]
-) -> tuple[str, int, float, float, str]:
+def _row(method: str, count: int, samples: list[float]) -> tuple[str, int, float, float, str]:
     """方式と件数ごとの p50、p95 と、基準 5 の判定を 1 行にまとめる。"""
 
     p50 = percentile(samples, 50)
@@ -277,18 +271,10 @@ def main() -> None:
     """引数を読み、測定を実行する。"""
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--output", type=Path, required=True, help="結果の Markdown の書き出し先"
-    )
-    parser.add_argument(
-        "--corpus", type=Path, default=DEFAULT_CORPUS, help="元にする文書(JSONL)"
-    )
-    parser.add_argument(
-        "--queries", type=Path, default=DEFAULT_QUERIES, help="質問(JSONL)"
-    )
-    parser.add_argument(
-        "--min-length", type=int, default=0, help="元にする文書の最小の文字数"
-    )
+    parser.add_argument("--output", type=Path, required=True, help="結果の Markdown の書き出し先")
+    parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS, help="元にする文書(JSONL)")
+    parser.add_argument("--queries", type=Path, default=DEFAULT_QUERIES, help="質問(JSONL)")
+    parser.add_argument("--min-length", type=int, default=0, help="元にする文書の最小の文字数")
     args = parser.parse_args()
     asyncio.run(run(args.output, args.corpus, args.queries, args.min_length))
 
