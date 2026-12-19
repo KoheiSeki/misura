@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, select, tuple_, update
+from sqlalchemy import delete, func, insert, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from misura.ai.embedding import Embedding
@@ -819,38 +819,6 @@ class CaptureRepository:
             )
         return True
 
-    async def has_current_capture_terms(
-        self, user_id: UUID, *, capture_id: UUID, tokenizer_version: str
-    ) -> bool:
-        """語の表が、今の本文と今の分け方の版で作られているか確かめる。
-
-        本文か版が変わっていれば、語を作り直す必要がある。service が、語を求める前に呼び、
-        同じなら、解析を省くために使う(`has_same_content_embedding` と同じ位置づけ)。
-
-        Args:
-            user_id: 所有者。
-            capture_id: Capture の id。
-            tokenizer_version: 今の分け方の版。
-
-        Returns:
-            本文の sha256 と版が、保存済みの語の表と同じなら True。語の表が無い、または
-            どちらかが違えば False。
-        """
-
-        raw_text = await self._get_raw_text(user_id, capture_id=capture_id)
-        if raw_text is None:
-            return False
-        content_hash = _content_hash(raw_text)
-        capture_term_set = await self._session.scalar(
-            select(CaptureTermSetModel.capture_id).where(
-                CaptureTermSetModel.capture_id == capture_id,
-                CaptureTermSetModel.user_id == user_id,
-                CaptureTermSetModel.content_hash == content_hash,
-                CaptureTermSetModel.tokenizer_version == tokenizer_version,
-            )
-        )
-        return capture_term_set is not None
-
     async def count_term_documents(self, user_id: UUID) -> int:
         """語の表がある、所有者の Capture の数を返す(idf の分母 N)。
 
@@ -870,6 +838,41 @@ class CaptureRepository:
             select(func.count())
             .select_from(CaptureTermSetModel)
             .where(CaptureTermSetModel.user_id == user_id)
+        )
+        return (await self._session.execute(stmt)).scalar_one()
+
+    async def count_captures_without_current_terms(self, *, tokenizer_version: str) -> int:
+        """語の表が最新でない、完了した Capture の数を返す。
+
+        語の表が最新でないのは、次のどちらか。`capture_term_sets` に行が無い(PR 3 より前に
+        完了した記録など)。行はあるが、`tokenizer_version` が引数と違う(辞書を上げたあと)。
+        語が 0 件の記録(記号だけ)も、行があって版が合っていれば、最新と見なす。
+
+        `stored_terms` で検索してよいかの判定に使う。0 件でなければ、語の表に無い記録は、
+        検索で見つからない。そのため、呼び出し側は `scan` を使う。
+
+        利用者を絞らず、全利用者の行を数える。1 人でも欠けていれば、切り替えてはいけないため。
+        完了していない行(pending、processing、failed)は数えない。語は、完了のときに書く。
+        本文の変更は見ない。完了した行の本文は変わらないので、版だけで足りる。
+
+        Args:
+            tokenizer_version: 今の語の分け方の版。通常は `CAPTURE_TERMS_TOKENIZER_VERSION`。
+
+        Returns:
+            語の表が無い、または版が違う、完了した Capture の数。
+        """
+
+        stmt = (
+            select(func.count())
+            .select_from(CaptureModel)
+            .outerjoin(CaptureTermSetModel, CaptureModel.id == CaptureTermSetModel.capture_id)
+            .where(
+                CaptureModel.status == CAPTURE_STATUS_COMPLETED,
+                or_(
+                    CaptureTermSetModel.capture_id.is_(None),
+                    CaptureTermSetModel.tokenizer_version != tokenizer_version,
+                ),
+            )
         )
         return (await self._session.execute(stmt)).scalar_one()
 
