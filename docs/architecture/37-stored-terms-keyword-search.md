@@ -69,19 +69,37 @@ hybrid の semantic 側は、今のまま(`list_search_documents` で全 embeddi
 - API と worker の起動時に、辞書を先に読む(最初の検索が遅くならないように)
 - **`TOKENIZER_VERSION`**(例: `sudachi-a-20261015`)を定数にし、書き込みと検索の整合の判定に使う。辞書や分け方を変えたら、版を上げて、作り直す
 
-### 既存データの作り直し(backfill)
+### 既存データの作り直し(定期バッチ)
 
-migration では、sudachi を呼べない。別の job として、作り直す。
+migration では、sudachi を呼べない。語の表が最新でない記録は、別の job(Python)で作り直す。
 
-- `python -m misura.jobs.backfill_capture_terms`: 完了した Capture のうち、`capture_term_sets` が無い行、`tokenizer_version` が今と違う行を、一定の件数ずつ処理する。途中で止まっても、再実行で続きから進む(冪等)
-- 版が上がったときも、同じ job で作り直す
+**語の表が最新でない記録が生じる場面。**
+
+1. 辞書を上げて、`CAPTURE_TERMS_TOKENIZER_VERSION` を上げたとき(**これから確実に来る**)
+2. 語を書き込む前に完了した記録(PR 3 より前のデータ。deploy の切り替え中に、古いコードの worker が完了した記録)
+3. SQL で直接入れた記録(fixture、手作業の補正)
+
+通常の経路(`process_capture`)では生じない。`status` を completed にするのは `complete_capture_classification` だけで、語の保存は、同じ transaction に続く(PR 3 のテストで固定した)。
+
+**今は、作り直す job を作らない(決定、2026-12-19)。** 本番に deploy しておらず、ローカルのデータは `supabase db reset` で作り直せるため、場面 2 と 3 は、今は無い。場面 1 が来るとき(最初に辞書を上げるとき)に、実際の件数を見て作る。仕様を、今、想像で決めない。
+
+**作るときの方針(決定済み)。**
+
+- 方式は **定期バッチ**(arq の cron。`recover_stalled_work` と同じ作り: `unique=True`、`max_tries=1`、失敗しても次の実行が同じ行を拾い直す)。手作業が要らず、場面 1 から 3 を、まとめて自動で直せる。必要なら、同じ関数を CLI からも呼べるようにする
+- **一覧の問い合わせが、更新の有無の判定を兼ねる。** 完了した `captures` を `capture_term_sets` に左結合し、行が無い、または `tokenizer_version` が今と違う行を、`capture_id` の昇順に `limit` 件取る。0 件なら、何もせず終わる(ログも出さない)。1 件以上なら、その行だけを tokenize して、`save_capture_terms` で書く。書けば最新になり、次の一覧から消えるので、カーソルは要らない
+- 行が無い記録も拾うため、`capture_term_sets` だけでなく、`captures` から左結合する。費用は件数に比例する。5,000 件から 20,000 件では数 ms の見込みだが、作るときに測る。問題なら索引で絞る
+- **1 件ずつ失敗を捕まえて、ログに出し、残りを続ける。** いつも失敗する行が先頭に残り、ほかの行が進まなくなるのを避けるため。1 回の実行の中では、`after`(`capture_id` の下限)で続きから取る
+- 1 回の件数(約 50 件)と間隔は、作るときに、1 件あたりの時間(tokenize と書き込み)を測って決める
+- **作り直しの間、検索が一部だけ新しい版になる。** 新しい分け方で質問を分けて、古い版の記録を引くと、一致しない語が出て、結果が静かに悪くなる。そのため、準備の判定が通らない間は `scan` を使う(次の「切り替え」)
+
+PR 4 では、**準備の判定に使う件数**だけを作る(`CaptureRepository.count_captures_without_current_terms(*, tokenizer_version)`。全利用者の、完了した記録のうち、語の表が無い、または版が違う行の数)。`has_current_capture_terms` は、使い道が無いので削除する。
 
 ### 切り替え(安全のための段階)
 
 検索の実装を、設定で選べるようにする: `MISURA_KEYWORD_SEARCH_BACKEND` = `scan`(今の `rank_capture_by_keyword`、既定)または `stored_terms`。
 
 1. 書き込みを入れて、deploy する(検索は `scan` のまま)
-2. backfill を流す。**準備ができたことの判定**: 完了した Capture のうち、語の表が最新でない行が 0 件
+2. 語の表を最新にする(PR 3 の deploy 後に完了した記録は、すでに最新。それ以前の記録がある環境では、作り直す)。**準備ができたことの判定**: 完了した Capture のうち、語の表が最新でない行が 0 件(`count_captures_without_current_terms`)
 3. 準備ができたら、`stored_terms` に切り替える。語の表が最新でない行が残っている間は、`stored_terms` で検索すると、結果が欠けるので、起動時に判定して、`scan` に戻す(警告を出す)
 4. 安定したら、`scan` と設定を外す(別の変更)
 
@@ -92,7 +110,7 @@ migration では、sudachi を呼べない。別の job として、作り直す
 | 1 | `tokenize_sudachi` を `misura.ai.tokens` に移す。依存を本番に移す。`search_terms.py`(`count_terms`、`rank_by_stored_terms`)。`TOKENIZER_VERSION` | なし |
 | 2 | migration、ORM モデル、repository(語の書き込み、転置索引の読み出し、N の取得、語の表が最新でない行の数) | なし(使われない) |
 | 3 | `complete_capture_classification` と service に、語の書き込みを入れる | 書き込みが増える |
-| 4 | backfill job、準備ができたかの判定 | なし |
+| 4 | 準備ができたかの判定に使う件数(`count_captures_without_current_terms`)。`has_current_capture_terms` の削除。作り直しの job は、辞書を上げるときに作る(上の方針) | なし |
 | 5 | 検索の切り替え(設定、`stored_terms`)、重み 0.75。DB を含めた測定(`scripts/measure_keyword_latency.py` を、DB の行で測れるようにする) | 設定で切り替え |
 | 6 | 測定が通ったら、既定を `stored_terms` にする。採用の決定を 30 に追記 | 検索が変わる |
 
@@ -111,7 +129,7 @@ PR 1 の RED テストは、このブランチに用意した(`tests/test_captur
 
 - **semantic 側の遅さ。** 今の検索は、完了した全行の本文と embedding(256 次元)を読み、全件を Python で cosine にかける。件数が増えると、keyword を速くしても、全体は遅いまま。20,000 件では、読み込みだけで、数百 ms から秒になりうる。測って、必要なら、pgvector の索引と DB 側の近傍検索を、別の変更にする
 - **メモリと起動時間。** sudachi の辞書は、プロセスごとに読む(API と worker の両方)。デプロイ先(Render)のメモリと、起動時間に収まるか、PR 1 の後に実測する。image は、約 204 MB 増える
-- **backfill の時間。** 1 件あたりの解析時間を測り、件数ごとの見積りを、PR 4 に書く
+- **作り直しの時間。** 辞書を上げるときに、1 件あたりの解析時間を測り、件数ごとの見積りを書く
 - **語の表の大きさ。** 1 件あたりの語数と、索引を含めた大きさを、PR 2 の後に、疑似データで測る(件数が 20,000 件のとき)
-- **辞書の更新。** `sudachidict-core` を上げると、分け方が変わりうる。版を上げて、backfill を流す手順を、README か運用の文書に書く
+- **辞書の更新。** `sudachidict-core` を上げると、分け方が変わりうる。版を上げると、語の表が最新でなくなる。作り直す job(定期バッチ。上の「既存データの作り直し」)を、そのときに作り、手順を README か運用の文書に書く
 - v4 の正解(q-078 から q-118)の本人確認と、本番の Supabase の MeCab の確認は、この実装とは独立に、未了のまま
