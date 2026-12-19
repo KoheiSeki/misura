@@ -16,6 +16,7 @@ from misura.ai.classification import (
     normalize_clarification_text,
 )
 from misura.ai.embedding import Embedding, TextEmbedder
+from misura.ai.tokens import tokenize_sudachi
 from misura.core.timezone import utc_now
 from misura.modules.captures.constants import (
     CAPTURE_ROUTE_CLARIFY,
@@ -27,6 +28,7 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_FAILED,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
+    CAPTURE_TERMS_TOKENIZER_VERSION,
     HYBRID_KEYWORD_WEIGHT,
     HYBRID_RRF_K,
 )
@@ -50,10 +52,12 @@ from misura.modules.captures.policies import (
 )
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.search import (
+    Tokenizer,
     rank_capture_by_keyword,
     rank_captures_by_hybrid,
     rank_captures_by_semantic,
 )
+from misura.modules.captures.search_terms import count_terms
 from misura.modules.captures.today import rank_today
 from misura.modules.captures.types import (
     Capture,
@@ -88,6 +92,7 @@ class CaptureService:
         profiles: ProfileRepository,
         *,
         clock: Callable[[], datetime] = utc_now,
+        tokenize: Tokenizer = tokenize_sudachi,
     ) -> None:
         """サービスが使う依存を受け取って保持する。
 
@@ -109,6 +114,7 @@ class CaptureService:
         self._embedder = embedder
         self._profiles = profiles
         self._clock = clock
+        self._tokenize = tokenize
 
     async def create_capture(self, command: CreateCaptureCommand) -> CreateCaptureResult:
         """Capture を作成する。同じ冪等キーと本文の再送なら、既存の Capture を返す。
@@ -446,7 +452,7 @@ class CaptureService:
             if not has_embedding:
                 embedding = await self._embedder.embed_text(capture.raw_text)
 
-        await self._repository.complete_capture_classification(
+        completed = await self._repository.complete_capture_classification(
             capture_id=capture_id,
             processing_generation=capture.processing_generation,
             category=normalized_classification.category,
@@ -459,6 +465,15 @@ class CaptureService:
             clarification_text=clarification_text,
             scenario=scenario,
             embedding=embedding,
+        )
+        if completed is None:
+            return
+
+        await self._repository.save_capture_terms(
+            capture.user_id,
+            capture_id=capture_id,
+            tokenizer_version=CAPTURE_TERMS_TOKENIZER_VERSION,
+            term_counts=count_terms(capture.raw_text, self._tokenize),
         )
 
     async def mark_processing_failed(self, capture_id: UUID, processing_generation: int) -> None:
