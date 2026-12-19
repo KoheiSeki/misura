@@ -26,12 +26,14 @@ from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import CAPTURE_EMBED_FAKE_MODEL, FakeTextEmbedder
 from misura.ai.metrics import llm_call_count, reset_llm_call
+from misura.ai.tokens import tokenize_text
 from misura.modules.captures.constants import (
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
+    CAPTURE_TERMS_TOKENIZER_VERSION,
 )
 from misura.modules.captures.policies import (
     CAPTURE_ROUTE_POLICY_VERSION,
@@ -40,6 +42,7 @@ from misura.modules.captures.policies import (
     propose_capture_scenario,
 )
 from misura.modules.captures.repository import CaptureRepository
+from misura.modules.captures.search import Tokenizer
 from misura.modules.captures.service import CaptureService
 from misura.modules.captures.types import (
     Capture,
@@ -60,7 +63,9 @@ class FakeProcessCaptureRepository:
         allow_start: bool = True,
         fail_processing: bool = False,
         has_embedding: bool = False,
+        lose_completion: bool = False,
     ) -> None:
+        self.lose_completion = lose_completion
         self.capture = capture
         self.allow_start = allow_start
         self.fail_processing = fail_processing
@@ -71,6 +76,28 @@ class FakeProcessCaptureRepository:
         self.scenario: ScenarioProposal | None = None
         self.embedding: Embedding | None = None
         self.embedding_lookups: list[tuple[UUID, str]] = []
+        self.saved_terms: list[dict[str, object]] = []
+
+    async def save_capture_terms(
+        self,
+        user_id: UUID,
+        *,
+        capture_id: UUID,
+        tokenizer_version: str,
+        term_counts: dict[str, int],
+    ) -> bool:
+        # 語の表は、完了した行だけを数える(N)。呼ばれた時点の status を残して、完了のあとに
+        # 書いたことを、テストで確かめる
+        self.saved_terms.append(
+            {
+                "user_id": user_id,
+                "capture_id": capture_id,
+                "tokenizer_version": tokenizer_version,
+                "term_counts": term_counts,
+                "status_at_call": None if self.capture is None else self.capture.status,
+            }
+        )
+        return True
 
     async def has_same_content_embedding(
         self, user_id: UUID, *, capture_id: UUID, text: str
@@ -123,6 +150,9 @@ class FakeProcessCaptureRepository:
     ) -> Capture | None:
         if self.fail_processing:
             raise RuntimeError("temporary processing failure")
+        if self.lose_completion:
+            # 別の job が先に世代を進めた、などで、この job の完了が採用されなかった場合
+            return None
         if (
             self.capture is None
             or self.capture.id != capture_id
@@ -251,8 +281,13 @@ def _service(
     profiles: FakeProfileRepository | None = None,
     *,
     clock: Callable[[], datetime] | None = None,
+    tokenize: Tokenizer | None = None,
 ) -> CaptureService:
-    extra: dict[str, Callable[[], datetime]] = {} if clock is None else {"clock": clock}
+    extra: dict[str, Callable[[], datetime] | Tokenizer] = {}
+    if clock is not None:
+        extra["clock"] = clock
+    if tokenize is not None:
+        extra["tokenize"] = tokenize
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
@@ -713,3 +748,78 @@ async def test_out_of_range_urgency_score_is_saved_as_null() -> None:
     assert repository.capture is not None
     assert repository.capture.status == CAPTURE_STATUS_COMPLETED
     assert repository.urgency_scores == [None]
+
+
+@pytest.mark.asyncio
+async def test_process_capture_saves_the_terms_after_completing() -> None:
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture)
+
+    await _service(repository, tokenize=tokenize_text).process_capture(capture.id, 1)
+
+    assert repository.saved_terms == [
+        {
+            "user_id": capture.user_id,
+            "capture_id": capture.id,
+            "tokenizer_version": CAPTURE_TERMS_TOKENIZER_VERSION,
+            "term_counts": {"牛乳": 1, "を": 1, "買": 1, "う": 1},
+            # 語の表は、完了した行だけを数える。完了の前に書くと、完了できなかった行が N に入る
+            "status_at_call": CAPTURE_STATUS_COMPLETED,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_process_capture_saves_the_terms_with_the_given_tokenizer() -> None:
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture)
+
+    await _service(repository, tokenize=str.split).process_capture(capture.id, 1)
+
+    assert repository.saved_terms[0]["term_counts"] == {"牛乳を買う": 1}
+
+
+@pytest.mark.asyncio
+async def test_process_capture_saves_the_terms_even_when_the_embedding_exists() -> None:
+    # embedding は、同じ本文なら作り直さない。語は、それと無関係に、毎回確かめて書く
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture, has_embedding=True)
+
+    await _service(repository, tokenize=tokenize_text).process_capture(capture.id, 1)
+
+    assert repository.embedding is None
+    assert len(repository.saved_terms) == 1
+
+
+@pytest.mark.asyncio
+async def test_process_capture_saves_an_empty_term_set_for_a_text_without_terms() -> None:
+    # 記号だけの本文も、完了した行。語の表に行が無いと、idf の分母 N から落ちてしまう
+    capture = _capture(raw_text="!!!")
+    repository = FakeProcessCaptureRepository(capture)
+
+    await _service(repository, tokenize=tokenize_text).process_capture(capture.id, 1)
+
+    assert [saved["term_counts"] for saved in repository.saved_terms] == [{}]
+
+
+@pytest.mark.asyncio
+async def test_process_capture_does_not_save_the_terms_when_the_completion_is_lost() -> None:
+    # 完了が採用されなかった行(世代が進んだなど)は、まだ完了していない。その行の語を書くと、
+    # 完了していない行が、idf の分母 N に入ってしまう
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture, lose_completion=True)
+
+    await _service(repository, tokenize=tokenize_text).process_capture(capture.id, 1)
+
+    assert repository.saved_terms == []
+
+
+@pytest.mark.asyncio
+async def test_process_capture_does_not_save_the_terms_when_completing_fails() -> None:
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture, fail_processing=True)
+
+    with pytest.raises(RuntimeError, match="temporary processing failure"):
+        await _service(repository, tokenize=tokenize_text).process_capture(capture.id, 1)
+
+    assert repository.saved_terms == []
