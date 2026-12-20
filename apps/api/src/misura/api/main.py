@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from misura.ai.tokens import tokenize_sudachi
 from misura.api.dependencies import get_principal
 from misura.api.exception_handlers import register_exception_handlers
 from misura.api.openapi import ProblemDetailsFastAPI, problem_responses
@@ -20,6 +21,7 @@ from misura.auth.principal import Principal
 from misura.core.config import get_settings
 from misura.core.logging import configure_logging
 from misura.db.engine import dispose_engine
+from misura.modules.captures.constants import CAPTURE_KEYWORD_BACKEND_STORED_TERMS
 from misura.modules.captures.router import router as captures_router
 from misura.modules.digests.router import router as digests_router
 from misura.modules.profiles.service import get_owned_resource
@@ -29,6 +31,8 @@ ResourceLookup = Callable[[UUID], str]
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if get_settings().keyword_search_backend == CAPTURE_KEYWORD_BACKEND_STORED_TERMS:
+        tokenize_sudachi("init")
     yield
     await dispose_engine()
 

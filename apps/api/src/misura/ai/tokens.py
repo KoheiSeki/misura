@@ -43,11 +43,11 @@ def tokenize_text(text: str) -> list[str]:
 
 
 def tokenize_sudachi(text: str) -> list[str]:
-    """本文か検索語を、形態素解析で、検索に使う語に分ける(D の方式)。
+    """本文か検索語を、形態素解析で、検索に使う語に分ける。
 
-    A の `tokenize_text` と同じ前処理(NFKC の正規化と casefold)をかけてから、`sudachipy`
-    で、最も短い単位(`SplitMode.A`)に分ける。前処理をそろえるのは、半角カナや全角の
-    英数字が A と同じ語になるようにして、語の分け方の違いだけを比べるため。
+    `tokenize_text` と同じ前処理(NFKC の正規化と casefold)をかけてから、`sudachipy` で、
+    最も短い単位(`SplitMode.A`)に分ける。前処理をそろえるのは、半角カナや全角の英数字が
+    `tokenize_text` と同じ語になるようにして、違いを、語の分け方だけにするため。
 
     語は、辞書の基本形(`normalized_form`)にそろえる。活用(「書いた」は「書く」)と
     表記のゆれ(「振込み」は「振り込み」、「サーバ」は「サーバー」)を、同じ語として
@@ -58,17 +58,20 @@ def tokenize_sudachi(text: str) -> list[str]:
     重なりとして数えられるのを避けるため。数字と英字は、そのまま語になる(`Wi-Fi` は
     `wi-fi`)。
 
-    評価専用。辞書が約 77 MB あり、評価専用の依存(`eval` グループ)に入れているため、
-    本番の検索からは呼ばない。
+    本番では、完了した Capture の本文を語に分けて保存するとき(`process_capture`)と、
+    keyword 検索の設定が `stored_terms` のときの検索語を分けるときに使う。保存した語と
+    検索語を、同じ分け方にそろえないと、語が一致しない。`scan` の検索は、これを使わず
+    `tokenize_text` で分ける。評価(`misura.evals`)も、方式の比較に使う。
+
+    辞書が約 77 MB あり、最初の呼び出しで読む(約 0.2 秒)。`stored_terms` のときは、
+    起動時に 1 回呼んで先に読む(`misura.api.main` の `lifespan`)。読んだ解析器は、
+    プロセスで使い回す。
 
     Args:
         text: 本文か検索語。
 
     Returns:
         語の列。出た順。語が 1 つも無ければ空のリスト。
-
-    Raises:
-        SudachiUnavailableError: `sudachipy` か辞書が入っていないとき。
     """
 
     normalize = unicodedata.normalize("NFKC", text).casefold()
