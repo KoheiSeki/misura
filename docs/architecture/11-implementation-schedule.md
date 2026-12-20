@@ -272,6 +272,8 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 ## Week 11: 本番運用品質とデプロイ
 
+**2026-12-21 の変更:** 学習が目的で、費用を抑えたいため、**デプロイ(Vercel、Render、Supabase production)は、当面見送る。** この週の、デプロイを前提にしない項目(構造化ログ、request ID の伝播、Sentry、health check、rate limit と AI の費用の上限、RLS、AI 使用量の記録)は、ローカルで進める。デプロイと、デプロイ先での測定は、提出の時期に合わせて行う。詳細は [38](./38-production-infrastructure.md) の 6 と [40](./40-second-opinion-response.md)。LLM、AI エージェント、LangGraph の学習は、デプロイを待たずに始める。
+
 - JSON構造化ログを実装する
 - request IDとtrace IDを伝播する
 - SentryをWeb、API、Workerへ導入する
