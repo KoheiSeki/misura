@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
 from misura.modules.captures.search_readiness import StoredTermsReadiness
 
 _START = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
