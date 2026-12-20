@@ -69,16 +69,24 @@ keyword 検索を、DB に保存した語を引く方式にしたので、本番
 
 ## 4. 決めること
 
+### 4-0. 利用の規模(最初に決める)
+
+誰が、どのくらいの規模で使うか(自分だけ、少人数、公開、卒業判定の提出物など)。**これを最初に決める。** リージョン、プランの大きさ、監視にかける手間、rate limit の厳しさ、AI の費用の上限が、これで変わる。決めた内容は、この節に書く(未決)。
+
+この 4-0 から 4-7 は、着手の順序の 1 で、**まとめて決める**。決める順番は、4-0、4-1、4-2、4-3、4-6、4-4、4-5、4-7(規模、場所、接続、キュー、監視の道具、サイズ、health check、秘密情報)。結果は、**構成図**にして、この文書に載せる。
+
 ### 4-1. リージョン
 
 api、worker、Supabase の DB、Redis を、**同じリージョン**(またはそれに近いもの)に置く。Render と Supabase のリージョンは、作るときに選ぶ。あとで変えにくい(DB の移行になる)ので、最初に決める。web(Vercel)は、利用者に近い側でよい。
 
-**案:** 利用者が日本なので、Render と Supabase は、日本に近いリージョンを選ぶ。選べるリージョンと、価格は、作成の画面で確かめる。
+**分かっていること:** Render のリージョンは、Oregon、Ohio、Virginia、Frankfurt、Singapore の 5 つで、**東京は無い**。リージョンは、作成時に決まり、あとから変えられない([Render のリージョン](https://render.com/docs/regions))。日本から近いのは Singapore。Supabase のリージョン(Tokyo があるか)は、未確認。
+
+**案:** Render は Singapore。Supabase は、同じ Singapore か、Tokyo かを、往復の遅れを測って決める。api と DB が別のリージョンになるときは、遅れ x 往復の数(3 の「DB への往復」)を見積もる。
 
 ### 4-2. DB の接続
 
 - アプリは、`asyncpg` で、`pool_size=2`、`max_overflow=3`(1 プロセスあたり、最大 5 接続)。api と worker が別々に持つ。**インスタンス数 x 5 接続**が、Supabase の接続の上限に収まる必要がある。
-- Supabase の接続プーラー(トランザクションモード)は、`asyncpg` の prepared statement と合わないことがある。**要確認**。プーラーを使うか、直接の接続を使うかは、デプロイ前に、実際の本番の project で試して決める。合わないときの対処(接続の設定、セッションモード)も、そのとき決める。
+- Supabase の接続プーラー(トランザクションモード)は、prepared statement に対応しない。`asyncpg` では、`statement_cache_size=0` が要る([Supabase の説明](https://supabase.com/docs/guides/troubleshooting/disabling-prepared-statements-qL8lEL))。直接の接続か、セッションモードなら、要らない。今の `db/engine.py` は、この設定を持っていない。**どの接続にするかは、本番の project で試して決める**。プーラーを使うか、直接の接続を使うかは、デプロイ前に、実際の本番の project で試して決める。合わないときの対処(接続の設定、セッションモード)も、そのとき決める。
 - アプリの DB のロールは `misura_runtime`(必要な表の権限だけ。RLS は使わず、`user_id` を条件に入れる)。本番にも同じロールを作る(`roles.sql`)。**Preview 環境は、本番の DB に接続しない**([09](./09-operations.md))。
 
 ### 4-3. Redis
@@ -104,8 +112,26 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 ### 4-6. 監視
 
-- `stored_terms_not_ready` の警告を、通知の対象にする(Sentry か、ログの監視)。本番で出続けるのは、語の保存の失敗か、版の食い違いのしるし([運用](../operations/stored-terms-keyword-search.md))。
-- 検索の p95 を、リクエストのログ(`durationMs`)から見る。基準の上限(100 ms、500 ms。仮)と比べる。
+**方針は [09](./09-operations.md) に決めてある**(JSON の構造化ログ、W3C Trace Context、Sentry、指標と通知の範囲、障害対応の runbook)。**決まっていないのは、道具(ライブラリとサービス)**。今の依存にあるのは `structlog` だけで、Sentry も OpenTelemetry も、まだ入っていない。インフラ(Render、Vercel、Supabase)の機能に依存するので、**インフラを決めるときに、一緒に決める**。
+
+決める項目:
+
+| 項目 | 09 の要件 | 決めること |
+| --- | --- | --- |
+| エラーの収集 | Sentry を web、api、worker に入れる。release は commit SHA。想定内の 4xx は送らない | Sentry のプランと、送る量の上限。web(Next.js)、api(FastAPI)、worker(arq)の SDK |
+| ログ | JSON を標準出力へ。token、Cookie、本文、AI の prompt と応答は、通常のログに出さない | Render と Vercel の、ログの保存期間と検索の機能で足りるか。足りなければ、転送先(ログの集約サービス)。`structlog` の設定は、`environment`、`release`、`requestId` などの項目が、まだ足りない |
+| trace | W3C Trace Context を、web から api、worker、外部 API へ伝播する | 伝播だけ(ヘッダーを渡す)か、trace を集めて見るか。後者なら、OpenTelemetry と、送り先 |
+| 指標 | 09 の一覧(リクエスト数、エラー率、p50 と p95 と p99、DB の接続数、queue の長さ、job の成否、outbox の滞留、LLM の遅さと費用 など) | どれを、どこに出すか。Sentry だけでは、指標が足りない見込み。Render の指標、DB の指標(Supabase)、アプリが出す指標(Prometheus 形式か、ログから集計するか) |
+| 死活 | `/health/live`、`/health/ready` | 外形の監視(外から定期的に呼ぶサービス)を使うか。Render の health check だけで足りるか |
+| 通知 | 「利用者に影響があり、対応手順がある」ものだけ | 通知の経路(メール、Slack など)と、通知の対象(下) |
+
+**この PR で決めた機能の監視**(最低限):
+
+- `stored_terms_not_ready` の警告(語の表が最新でない記録が残っている)。出続けるのは、語の保存の失敗か、版の食い違いのしるし([運用](../operations/stored-terms-keyword-search.md))
+- 検索の p95。リクエストのログの `durationMs` から。基準の上限(100 ms、500 ms。仮)と比べる
+- worker の `process_capture` の失敗数(語の保存の失敗を含む)
+
+**道具の選び方の観点:** (1) 09 の要件を満たすか、(2) Render と Vercel で、追加の設定が少ないか、(3) 無料の枠と、超えたときの費用、(4) 利用者の本文や識別子が、外部のサービスに出ないか(07 の方針)。
 
 ### 4-7. 秘密情報
 
@@ -131,11 +157,11 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 順 | 作業 | 種類 | ブランチの案 | 先に要るもの |
 | --- | --- | --- | --- | --- |
 | 0 | この文書(運用の手順と、インフラの検討) | docs の PR | `docs/stored-terms-runbook-and-infrastructure` | なし |
-| 1 | リージョン、Redis の提供元、DB の接続方式を決める(4-1 から 4-3) | 決定。結果を 38 に書く(docs の PR) | `docs/infrastructure-decisions` | 0。Supabase の production project を作り、プーラーで `asyncpg` が動くかを試す |
+| 1 | **インフラ構成とツールを、まとめて決める**: 利用の規模(4-0)、リージョン、Redis、DB の接続方式、監視の道具、構成図(4-1 から 4-7) | 決定。結果と構成図を 38 に書く(docs の PR) | `docs/infrastructure-decisions` | 0。Supabase の production project を作り、プーラーで `asyncpg` が動くかを試す。Render と Vercel のログ機能を確かめる |
 | 2 | `/health/live` と `/health/ready` | コード | `feat/health-endpoints` | なし(1 と並行できる) |
-| 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | コード | `feat/structured-logs` | 今ある `configure_logging` の確認 |
+| 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
 | 4 | rate limit と、AI のコスト上限 | コード | `feat/rate-limit-and-ai-cost-cap` | なし。**公開の前に要る** |
-| 5 | Sentry(web、api、worker)と、release の識別子(commit SHA) | コード | `feat/sentry` | Sentry の project(画面) |
+| 5 | Sentry(web、api、worker)と、release の識別子(commit SHA)。1 で決めた、指標の出し方 | コード | `feat/sentry` | 1。Sentry の project(画面) |
 | 6 | `render.yaml` に、worker、Redis、不足している環境変数、health check の経路を足す | コード(設定) | `feat/render-blueprint` | 1 と 2 |
 | 7 | Supabase production に、migration とロールを適用する。適用の記録を残す | 画面と CLI。記録は docs | なし(記録は `docs/operations/`) | 1 |
 | 8 | api と worker を、Render へ deploy する | 画面 | なし | 6 と 7 |
@@ -146,6 +172,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 **順序の理由**
 
 - **2 を 6 より前に:** `render.yaml` の `healthCheckPath` が、`/health/live` を指す必要があるため。
+- **1 を 3 と 5 より前に:** ログの項目、Sentry、指標の出し方は、道具が決まらないと、作れない。道具を先に決めれば、3 と 5 の作り直しを避けられる
 - **4 と 5 を 8 より前に:** 公開の前に、費用の上限と、エラーの見える化を入れる。出したあとでは、AI のコストの事故を防げない。
 - **7 を 8 より前に:** コードが先に出ると、語の保存が、表が無くて失敗する(3 の「migration の順番」)。
 - **9 の後に 10:** メモリと往復の遅れは、ローカルでは分からない。先に大きいサイズを取らず、測ってから決める。
