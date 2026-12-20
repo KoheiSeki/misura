@@ -10,18 +10,20 @@ from misura.modules.captures.constants import (
 )
 
 
-def test_the_keyword_search_backend_defaults_to_the_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_keyword_search_backend_defaults_to_the_stored_terms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("MISURA_KEYWORD_SEARCH_BACKEND", raising=False)
 
-    assert Settings(_env_file=None).keyword_search_backend == "scan"
+    assert Settings(_env_file=None).keyword_search_backend == "stored_terms"
 
 
 def test_the_keyword_search_backend_is_read_from_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("MISURA_KEYWORD_SEARCH_BACKEND", "stored_terms")
+    monkeypatch.setenv("MISURA_KEYWORD_SEARCH_BACKEND", "scan")
 
-    assert Settings(_env_file=None).keyword_search_backend == "stored_terms"
+    assert Settings(_env_file=None).keyword_search_backend == "scan"
 
 
 def test_an_unknown_backend_fails_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,4 +42,7 @@ def test_the_setting_accepts_exactly_the_backends_named_in_the_constants() -> No
         CAPTURE_KEYWORD_BACKEND_SCAN,
         CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
     }
-    assert Settings.model_fields["keyword_search_backend"].default == CAPTURE_KEYWORD_BACKEND_SCAN
+    assert (
+        Settings.model_fields["keyword_search_backend"].default
+        == CAPTURE_KEYWORD_BACKEND_STORED_TERMS
+    )

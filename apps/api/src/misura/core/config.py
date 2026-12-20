@@ -13,11 +13,13 @@ class Settings(BaseSettings):
 
     Attributes:
         keyword_search_backend: keyword 検索の実装(`MISURA_KEYWORD_SEARCH_BACKEND`)。
-            `scan` は、検索のたびに全件の本文を語に分ける今の方式で、既定。`stored_terms` は、
-            書き込み時に保存した語(`capture_terms`)を引く方式。`stored_terms` を選んでも、
-            語の表が最新でない行が残っている間は、検索が `scan` を使う。上の 2 つ以外の値は、
-            起動時に失敗する。値の名前は、`misura.modules.captures.constants` の
-            `CAPTURE_KEYWORD_BACKEND_*` と同じにする(テストで確かめている)。
+            `stored_terms` は、書き込み時に保存した語(`capture_terms`)を引く方式で、既定。
+            起動時に、sudachi の辞書を先に読む。語の表が最新でない行が残っている間は、
+            `stored_terms` でも、検索は `scan` を使う。`scan` は、検索のたびに全件の本文を語に
+            分ける、これまでの方式。`stored_terms` に問題が出たときに、設定だけで戻せるよう
+            残してある。この 2 つ以外の値は、起動時に失敗する。値の名前は、
+            `misura.modules.captures.constants` の `CAPTURE_KEYWORD_BACKEND_*` と同じにする
+            (テストで確かめている)。
     """
 
     model_config = SettingsConfigDict(
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
     open_ai_embedding_base_url: str = ""
     open_ai_embedding_model: str = ""
 
-    keyword_search_backend: Literal["scan", "stored_terms"] = "scan"
+    keyword_search_backend: Literal["scan", "stored_terms"] = "stored_terms"
 
     @property
     def allowed_jwt_algorithms(self) -> frozenset[str]:
