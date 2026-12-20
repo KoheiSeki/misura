@@ -96,12 +96,18 @@ PR 4 では、**準備の判定に使う件数**だけを作る(`CaptureReposito
 
 ### 切り替え(安全のための段階)
 
-検索の実装を、設定で選べるようにする: `MISURA_KEYWORD_SEARCH_BACKEND` = `scan`(今の `rank_capture_by_keyword`、既定)または `stored_terms`。
+検索の実装を、設定で選べるようにする: `MISURA_KEYWORD_SEARCH_BACKEND` = `scan`(今の `rank_capture_by_keyword`、既定)または `stored_terms`。不正な値は、起動時に失敗する。
 
 1. 書き込みを入れて、deploy する(検索は `scan` のまま)
 2. 語の表を最新にする(PR 3 の deploy 後に完了した記録は、すでに最新。それ以前の記録がある環境では、作り直す)。**準備ができたことの判定**: 完了した Capture のうち、語の表が最新でない行が 0 件(`count_captures_without_current_terms`)
-3. 準備ができたら、`stored_terms` に切り替える。語の表が最新でない行が残っている間は、`stored_terms` で検索すると、結果が欠けるので、起動時に判定して、`scan` に戻す(警告を出す)
+3. 準備ができたら、`stored_terms` に切り替える。語の表が最新でない行が残っている間は、`stored_terms` で検索すると、結果が欠けるので、`scan` に戻す(警告を出す)
 4. 安定したら、`scan` と設定を外す(別の変更)
+
+**準備の判定(決定、2026-12-19)。** 判定の結果は、**プロセスで、60 秒キャッシュする**(`StoredTermsReadiness`)。起動時に 1 回だけ判定すると、あとで欠けた行が生じても気づけず、起動し直さないと戻れない。検索のたびに判定すると、完了した行の件数に比例する費用が、毎回かかる。60 秒なら、費用はほぼ無く、起動し直さずに切り替わる(最大 60 秒、古い判定を使う)。数えるのに失敗した結果は、キャッシュしない。判定が変わったときだけ、警告のログを出す。
+
+**重みは方式ごとに持つ(決定)。** `stored_terms` は 0.75、`scan` は 0.25 のまま。0.75 の効果は、sudachi 固有ではない(A も、v4 と v5 で 0.75 のほうが高かった)。分けるのは、評価の不足ではなく、次の 2 つの理由による。(1) A の重みは、事前登録の規則の結果が「現行のまま」で、0.75 は、結果を見た後の改訂 4 で、D2 を採用する決定の一部として選んだ。(2) `scan` は、5a で挙動を変えない。5b の測定が通らず、`stored_terms` の採用を取りやめても、`scan` と 0.25 を、そのまま戻せる。`scan` を外すときに、0.75 だけが残る。
+
+**keyword の順位を、サービスで求める。** `stored_terms` で準備ができているときは、`search_captures` が、質問を `tokenize_sudachi` で分け、`find_term_postings`、`count_term_documents`、`rank_by_stored_terms` で、keyword の順位を求める。keyword だけの検索は、本文と embedding の全件の読み込み(`list_search_documents`)を省く。hybrid は、semantic に全件が要るので読むが、keyword の順位は渡す(`rank_captures_by_hybrid` の `keyword_ranking`)。`scan` のときは、これまでどおり、hybrid の中で求める。`rank_captures_by_hybrid` を使う評価の道具は、変えない。
 
 ## 変更の単位(PR の分け方)
 
@@ -111,8 +117,9 @@ PR 4 では、**準備の判定に使う件数**だけを作る(`CaptureReposito
 | 2 | migration、ORM モデル、repository(語の書き込み、転置索引の読み出し、N の取得、語の表が最新でない行の数) | なし(使われない) |
 | 3 | `complete_capture_classification` と service に、語の書き込みを入れる | 書き込みが増える |
 | 4 | 準備ができたかの判定に使う件数(`count_captures_without_current_terms`)。`has_current_capture_terms` の削除。作り直しの job は、辞書を上げるときに作る(上の方針) | なし |
-| 5 | 検索の切り替え(設定、`stored_terms`)、重み 0.75。DB を含めた測定(`scripts/measure_keyword_latency.py` を、DB の行で測れるようにする) | 設定で切り替え |
-| 6 | 測定が通ったら、既定を `stored_terms` にする。採用の決定を 30 に追記 | 検索が変わる |
+| 5a | 検索の切り替え(設定 `MISURA_KEYWORD_SEARCH_BACKEND`、`stored_terms`、準備の判定、方式ごとの重み、辞書の先読み)。既定は `scan` のまま | 設定で切り替え |
+| 5b | DB を含めた測定(`scripts/measure_keyword_latency.py` を、DB の行で測れるようにする) | なし |
+| 6 | 5b の測定が通ったら、既定を `stored_terms` にする。採用の決定を 30 に追記 | 検索が変わる |
 
 PR 1 の RED テストは、このブランチに用意した(`tests/test_capture_search_terms.py`)。PR 2 以降の RED テストは、そのときの作りに合わせて、PR の前に作る(先に書くと、まだ決まっていない形を、固定してしまうため)。
 

@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import FakeTextEmbedder
+from misura.ai.tokens import tokenize_text
 from misura.modules.captures import service as service_module
 from misura.modules.captures.constants import (
+    CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
     CAPTURE_SEARCH_MODE_DEFAULT,
     CAPTURE_SEARCH_MODE_HYBRID,
     CAPTURE_SEARCH_MODE_KEYWORD,
@@ -19,10 +21,13 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_PENDING,
     HYBRID_KEYWORD_WEIGHT,
+    HYBRID_KEYWORD_WEIGHT_STORED_TERMS,
     HYBRID_RRF_K,
 )
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.search import SearchDocument
+from misura.modules.captures.search_readiness import StoredTermsReadiness
+from misura.modules.captures.search_terms import count_terms
 from misura.modules.captures.service import CaptureService
 from misura.modules.captures.types import (
     Capture,
@@ -263,3 +268,147 @@ async def test_search_returns_an_empty_list_without_candidates() -> None:
 
     assert found == []
     assert repository.document_calls == 1
+
+
+class FakeStoredTermsRepository(FakeSearchRepository):
+    """保存した語の表を持つ repository。語は、本文から `tokenize_text` で求める。"""
+
+    def __init__(self, captures: list[Capture], *, stale: int = 0) -> None:
+        super().__init__(captures)
+        self.stale = stale
+        self.stale_checks = 0
+        self.posting_calls = 0
+
+    async def count_captures_without_current_terms(self, *, tokenizer_version: str) -> int:
+        del tokenizer_version
+        self.stale_checks += 1
+        return self.stale
+
+    async def count_term_documents(self, user_id: UUID) -> int:
+        return len([c for c in self.captures if c.user_id == user_id])
+
+    async def find_term_postings(
+        self, user_id: UUID, *, terms: Sequence[str]
+    ) -> dict[str, dict[UUID, int]]:
+        self.posting_calls += 1
+        postings: dict[str, dict[UUID, int]] = {}
+        for capture in self.captures:
+            if capture.user_id != user_id:
+                continue
+            for term, count in count_terms(capture.raw_text, tokenize_text).items():
+                if term in terms:
+                    postings.setdefault(term, {})[capture.id] = count
+        return postings
+
+
+def _stored_terms_service(
+    repository: FakeSearchRepository, readiness: StoredTermsReadiness | None = None
+) -> CaptureService:
+    return CaptureService(
+        cast(AsyncSession, None),
+        cast(CaptureRepository, repository),
+        FakeCaptureClassifier(),
+        FakeClarificationGenerator(),
+        FakeTextEmbedder(),
+        as_profile_repository(FakeProfileRepository()),
+        tokenize=tokenize_text,
+        keyword_backend=CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
+        terms_readiness=readiness or StoredTermsReadiness(ttl=timedelta(seconds=60)),
+    )
+
+
+def test_the_stored_terms_backend_uses_the_weight_chosen_with_sudachi() -> None:
+    # 0.75 は、sudachi の分け方で測って選んだ値(docs/architecture/30 の v4 と v5)。
+    # 今の分け方(`tokenize_text`)の 0.25 とは、別の値
+    assert HYBRID_KEYWORD_WEIGHT_STORED_TERMS == 0.75
+    assert HYBRID_KEYWORD_WEIGHT == 0.25
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("q", ["牛乳", "記事", "ランチ 円", "牛乳 牛乳", "見つからない"])
+async def test_stored_terms_keyword_search_gives_the_same_order_as_the_scan(q: str) -> None:
+    captures = [*_default_captures(), _capture(_MILK_WORD_ID, "ミルクを買う 牛乳 牛乳")]
+
+    expected = await _service(FakeSearchRepository(captures)).search_captures(_query(q))
+    actual = await _stored_terms_service(FakeStoredTermsRepository(captures)).search_captures(
+        _query(q)
+    )
+
+    assert [capture.id for capture in actual] == [capture.id for capture in expected]
+
+
+@pytest.mark.asyncio
+async def test_stored_terms_keyword_search_does_not_read_the_bodies() -> None:
+    # 本文と embedding を全件読まないことが、保存した語で引く目的。keyword だけなら、読まない
+    repository = FakeStoredTermsRepository(_default_captures())
+
+    found = await _stored_terms_service(repository).search_captures(_query("牛乳"))
+
+    assert [capture.id for capture in found] == [_MILK_ID]
+    assert repository.document_calls == 0
+    assert repository.posting_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_stored_terms_search_falls_back_to_the_scan_while_the_terms_are_stale() -> None:
+    # 語の表が最新でない行があると、その記録は、保存した語で引くと見つからない
+    repository = FakeStoredTermsRepository(_default_captures(), stale=1)
+
+    found = await _stored_terms_service(repository).search_captures(_query("牛乳"))
+
+    assert [capture.id for capture in found] == [_MILK_ID]
+    assert repository.document_calls == 1
+    assert repository.posting_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_the_readiness_is_checked_once_for_searches_that_share_it() -> None:
+    repository = FakeStoredTermsRepository(_default_captures())
+    readiness = StoredTermsReadiness(ttl=timedelta(seconds=60))
+
+    await _stored_terms_service(repository, readiness).search_captures(_query("牛乳"))
+    await _stored_terms_service(repository, readiness).search_captures(_query("記事"))
+
+    assert repository.stale_checks == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stale", "weight", "keyword_ranking_is_passed"),
+    [(0, HYBRID_KEYWORD_WEIGHT_STORED_TERMS, True), (1, HYBRID_KEYWORD_WEIGHT, False)],
+)
+async def test_hybrid_search_uses_the_weight_of_the_backend_in_use(
+    monkeypatch: pytest.MonkeyPatch, stale: int, weight: float, keyword_ranking_is_passed: bool
+) -> None:
+    received: dict[str, object] = {}
+
+    async def fake_rank(*_: object, **kwargs: object) -> list[UUID]:
+        received.update(kwargs)
+        return []
+
+    monkeypatch.setattr(service_module, "rank_captures_by_hybrid", fake_rank)
+
+    await _stored_terms_service(
+        FakeStoredTermsRepository(_default_captures(), stale=stale)
+    ).search_captures(_query("牛乳", mode=CAPTURE_SEARCH_MODE_HYBRID))
+
+    assert received["rrf_k"] == HYBRID_RRF_K
+    assert received["keyword_weight"] == weight
+    # 保存した語で求めた keyword の順位を、hybrid に渡す。`scan` のときは渡さない(None か
+    # 未指定)ので、今のまま hybrid の中で求める
+    if keyword_ranking_is_passed:
+        assert received["keyword_ranking"] == [_MILK_ID]
+    else:
+        assert received.get("keyword_ranking") is None
+
+
+@pytest.mark.asyncio
+async def test_semantic_search_ignores_the_stored_terms() -> None:
+    repository = FakeStoredTermsRepository(_default_captures())
+
+    await _stored_terms_service(repository).search_captures(
+        _query("ミルク", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
+    )
+
+    assert repository.stale_checks == 0
+    assert repository.posting_calls == 0

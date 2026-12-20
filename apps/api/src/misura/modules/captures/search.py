@@ -57,6 +57,7 @@ async def rank_captures_by_hybrid(
     embedder: TextEmbedder,
     rrf_k: int = _RRF_K,
     keyword_weight: float = 1.0,
+    keyword_ranking: Sequence[UUID] | None = None,
 ) -> list[UUID]:
     """キーワード検索と意味検索の結果を、RRF でまとめて、1 つの順位にする。
 
@@ -65,17 +66,27 @@ async def rank_captures_by_hybrid(
     そちらを見る。評価の道具が、別の方式のキーワード検索の順位を、本番と同じ合わせ方で
     まとめられるように、まとめる部分だけを、別の関数にしている。
 
+    keyword の順位は、`keyword_ranking` で、外から渡せる。保存した語で求めた順位(`stored_terms`)
+    を、呼び出し側が先に求めて渡すため。渡されたときは、`rank_capture_by_keyword` を呼ばず、
+    その順位をそのまま使う。渡さなければ、`documents` から求める(`scan`)。`scan` を外すとき、
+    keyword の取得は、この関数から外し、呼び出し側が `fuse_rankings_by_rrf` に渡す形にする。
+
     他人の行、完了していない行、類似度が 0 の行の除外は、2 つの検索に任せる。embedding
     が無い行は意味検索に出ないが、語が重なればキーワードで残る。件数の上限は、ここでは
     決めない。呼び出し側が先頭から切る。
 
     Args:
-        documents: 検索の対象にする行。所有者と状態の絞り込みは、2 つの検索が行う。
+        documents: 検索の対象にする行。所有者と状態の絞り込みは、2 つの検索が行う。意味検索は、
+            `keyword_ranking` を渡したときも、この行の embedding を使う。
         user_id: 検索する利用者。この利用者の行だけを対象にする。
         query: 検索語。
         embedder: 検索語を embedding にする。呼ぶのは 1 回だけ。
         rrf_k: RRF の定数。1 以上。大きいほど、上位と下位の点の差が小さくなる。
         keyword_weight: キーワード検索の点にかける重み。0 以上。
+        keyword_ranking: 呼び出し側が求めた keyword の順位(点の高い順の capture_id)。渡すと、
+            keyword は、`documents` から求めない。所有者と状態の絞り込みは、呼び出し側が済ませて
+            おく。渡さなければ None で、`documents` から求める。空のリストは「当たる記録が無い」
+            を表し、`None` とは区別する。
 
     Returns:
         点の高い順の capture_id。どちらの検索にも出なければ空のリスト。
@@ -87,7 +98,11 @@ async def rank_captures_by_hybrid(
             キーワードだけに切り替えず、そのまま上げる。
     """
 
-    keyword = rank_capture_by_keyword(documents, user_id=user_id, query=query)
+    keyword = (
+        keyword_ranking
+        if keyword_ranking is not None
+        else rank_capture_by_keyword(documents, user_id=user_id, query=query)
+    )
     semantic = await rank_captures_by_semantic(
         documents, user_id=user_id, query=query, embedder=embedder
     )

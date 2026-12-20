@@ -4,6 +4,7 @@ import re
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID, uuid7
 
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +20,8 @@ from misura.ai.embedding import Embedding, TextEmbedder
 from misura.ai.tokens import tokenize_sudachi
 from misura.core.timezone import utc_now
 from misura.modules.captures.constants import (
+    CAPTURE_KEYWORD_BACKEND_SCAN,
+    CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
     CAPTURE_ROUTE_CLARIFY,
     CAPTURE_ROUTE_REMINDER,
     CAPTURE_SEARCH_LIMIT,
@@ -30,6 +33,7 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_PROCESSING,
     CAPTURE_TERMS_TOKENIZER_VERSION,
     HYBRID_KEYWORD_WEIGHT,
+    HYBRID_KEYWORD_WEIGHT_STORED_TERMS,
     HYBRID_RRF_K,
 )
 from misura.modules.captures.errors import (
@@ -57,7 +61,8 @@ from misura.modules.captures.search import (
     rank_captures_by_hybrid,
     rank_captures_by_semantic,
 )
-from misura.modules.captures.search_terms import count_terms
+from misura.modules.captures.search_readiness import StoredTermsReadiness
+from misura.modules.captures.search_terms import count_terms, rank_by_stored_terms
 from misura.modules.captures.today import rank_today
 from misura.modules.captures.types import (
     Capture,
@@ -93,6 +98,8 @@ class CaptureService:
         *,
         clock: Callable[[], datetime] = utc_now,
         tokenize: Tokenizer = tokenize_sudachi,
+        keyword_backend: str = CAPTURE_KEYWORD_BACKEND_SCAN,
+        terms_readiness: StoredTermsReadiness | None = None,
     ) -> None:
         """サービスが使う依存を受け取って保持する。
 
@@ -105,6 +112,20 @@ class CaptureService:
             profiles: ユーザーのタイムゾーンの取得。
             clock: 現在時刻の取得元。シナリオの期限を決める基準になる。
                 テストで固定時刻を差し込めるよう、引数にしている。
+            tokenize: 本文と検索語を語に分ける関数。完了のときに保存する語と、`stored_terms` の
+                検索語の分け方に使う。両方で同じ関数を使わないと、語が一致しない。`scan` の
+                keyword 検索は、この関数を使わず、`tokenize_text` のまま。テストが、辞書を
+                読まない軽い関数を差し込めるよう、引数にしている。
+            keyword_backend: keyword 検索の実装。`scan` か `stored_terms`。`stored_terms` を
+                選んでも、語の表が最新でない行が残っている間は、`scan` を使う。検索をしない
+                呼び出し(worker)は、既定のままでよい。
+            terms_readiness: 保存した語で検索してよいかの判定。`keyword_backend` が
+                `stored_terms` のときは必須。プロセスで 1 つを共有する。サービスは、リクエスト
+                ごとに作られ、結果を覚えておけないため。
+
+        Raises:
+            ValueError: `keyword_backend` が `stored_terms` なのに、`terms_readiness` が無い
+                とき。検索の途中ではなく、組み立ての時点で、設定のミスに気づくため。
         """
 
         self._session = session
@@ -115,6 +136,11 @@ class CaptureService:
         self._profiles = profiles
         self._clock = clock
         self._tokenize = tokenize
+        self._keyword_backend = keyword_backend
+        self._terms_readiness = terms_readiness
+
+        if keyword_backend == CAPTURE_KEYWORD_BACKEND_STORED_TERMS and terms_readiness is None:
+            raise ValueError("terms_readiness is required when keyword_backend is stored_terms")
 
     async def create_capture(self, command: CreateCaptureCommand) -> CreateCaptureResult:
         """Capture を作成する。同じ冪等キーと本文の再送なら、既存の Capture を返す。
@@ -265,39 +291,39 @@ class CaptureService:
     async def search_captures(self, query: SearchCapturesQuery) -> list[Capture]:
         """所有者の完了済みCaptureを、近い順に最大 CAPTURE_SEARCH_LIMIT 件返す。
 
-        順位付けは search.py に任せる。mode が semantic ならクエリ文だけを
-        embedder でベクトル化し、保存済みの embedding と比べる。本文の
-        embedding は作り直さない。hybrid は、キーワードと意味の両方の順位を
-        Reciprocal Rank Fusion でまとめる。語が重なる記録も、意味が近い記録も
-        落とさないため。keyword の重みは、言い換えの質問で、意味が近い記録を押し下げ
-        すぎないよう、1 より小さくしている(`HYBRID_KEYWORD_WEIGHT`)。それ以外は
-        TF-IDF のキーワード検索。
-        0件なら空リストを返し、例外にはしない。
+        順位の求め方は、検索方式(`query.mode`)で、3 つのメソッドに振り分ける。順位付けの計算は
+        search.py と search_terms.py に任せる。
+
+        - semantic(`_rank_semantic`): クエリ文だけを embedder でベクトル化し、保存済みの
+          embedding と比べる。本文の embedding は作り直さない。
+        - hybrid(`_rank_hybrid`): keyword と意味の両方の順位を、Reciprocal Rank Fusion で
+          まとめる。語が重なる記録も、意味が近い記録も落とさないため。keyword の重みは、
+          言い換えの質問で、意味が近い記録を押し下げすぎないよう、1 より小さくしている。
+        - keyword(`_rank_keyword`): TF-IDF のキーワード検索。
+
+        keyword の順位は、設定(`keyword_search_backend`)で、本文から求める `scan` と、保存した
+        語から求める `stored_terms` に分かれる。`stored_terms` でも、語の表が最新でない間は
+        `scan` で求める。判定と重みの違いは、`_rank_keyword` と `_rank_hybrid` が持つ。
+
+        上限(`CAPTURE_SEARCH_LIMIT`)で切るのは、ここ。0 件なら空リストを返し、例外にはしない。
 
         Args:
             query: 所有者、検索語、検索方式。
 
         Returns:
             順位の高い順の Capture。scenario も含む。
+
+        Raises:
+            EmbeddingProviderError: semantic と hybrid で、検索語の embedding を作れなかったとき。
+                keyword に切り替えず、そのまま上げる。
         """
 
-        documents = await self._repository.list_search_documents(query.user_id)
-
         if query.mode == CAPTURE_SEARCH_MODE_SEMANTIC:
-            ranked = await rank_captures_by_semantic(
-                documents, user_id=query.user_id, query=query.q, embedder=self._embedder
-            )
+            ranked = await self._rank_semantic(query)
         elif query.mode == CAPTURE_SEARCH_MODE_HYBRID:
-            ranked = await rank_captures_by_hybrid(
-                documents,
-                user_id=query.user_id,
-                query=query.q,
-                embedder=self._embedder,
-                rrf_k=HYBRID_RRF_K,
-                keyword_weight=HYBRID_KEYWORD_WEIGHT,
-            )
+            ranked = await self._rank_hybrid(query)
         else:
-            ranked = rank_capture_by_keyword(documents, user_id=query.user_id, query=query.q)
+            ranked = await self._rank_keyword(query)
         capture_ids = ranked[:CAPTURE_SEARCH_LIMIT]
         if not capture_ids:
             return []
@@ -647,3 +673,166 @@ class CaptureService:
         }
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         return urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    async def _rank_semantic(self, query: SearchCapturesQuery) -> list[UUID]:
+        """意味検索で、検索語に近い順の capture_id を返す。
+
+        所有者の完了した行の embedding を全件読み、検索語の embedding とのコサイン類似度で
+        並べる。keyword の実装(`scan` か `stored_terms`)とは無関係なので、保存した語も、準備の
+        判定(`StoredTermsReadiness`)も使わない。判定は、完了した行の件数に比例して重い。
+        語を使わない検索で、数える必要は無い。
+
+        Args:
+            query: 所有者、検索語、検索方式。
+
+        Returns:
+            類似度の高い順の capture_id。上限(`CAPTURE_SEARCH_LIMIT`)は、ここでは切らない。
+            呼び出し側が、先頭から切る。
+
+        Raises:
+            EmbeddingProviderError: 検索語の embedding を作れなかったとき。keyword に
+                切り替えず、そのまま上げる。
+        """
+
+        documents = await self._repository.list_search_documents(query.user_id)
+        return await rank_captures_by_semantic(
+            documents, user_id=query.user_id, query=query.q, embedder=self._embedder
+        )
+
+    async def _rank_hybrid(self, query: SearchCapturesQuery) -> list[UUID]:
+        """keyword と意味の両方の順位を、RRF でまとめた順の capture_id を返す。
+
+        意味検索は、所有者の完了した行の embedding が全件要るので、`list_search_documents` を
+        読む。keyword 側は、実装で分かれる。`stored_terms` で準備ができているときは、保存した語
+        で求めた順位(`_rank_by_stored_terms`)を `keyword_ranking` で渡し、重みは
+        `HYBRID_KEYWORD_WEIGHT_STORED_TERMS`(0.75)にする。それ以外(`scan`、または準備ができて
+        いない間)は、`documents` から求め、重みは `HYBRID_KEYWORD_WEIGHT`(0.25)にする。
+
+        重みを方式ごとに持つのは、`scan` の挙動を変えず、`stored_terms` の採用を取りやめても
+        元に戻せるようにするため。0.75 は、D2 を採用する決定の一部として選んだ値で、`scan` の
+        重みは、事前登録の規則の結果(現行のまま)の 0.25。0.75 の効果は、sudachi 固有ではない
+        (docs/architecture/30-week10-5-evaluation-and-hybrid-search.md)。
+
+        keyword の順位は、`stored_terms` でも、本文を読まずに求まる。それでも `documents` を読む
+        のは、意味検索のため。hybrid の遅さの主な原因は、この全件の読み込みで、`stored_terms` でも
+        残る(doc 37 のリスク)。
+
+        Args:
+            query: 所有者、検索語、検索方式。
+
+        Returns:
+            RRF の点の高い順の capture_id。上限(`CAPTURE_SEARCH_LIMIT`)は、ここでは切らない。
+            呼び出し側が、先頭から切る。
+
+        Raises:
+            EmbeddingProviderError: 検索語の embedding を作れなかったとき。keyword だけに
+                切り替えず、そのまま上げる。
+        """
+
+        use_stored_terms = await self._should_use_stored_terms()
+        keyword_ranking = None
+        if use_stored_terms:
+            keyword_ranking = await self._rank_by_stored_terms(query)
+        documents = await self._repository.list_search_documents(query.user_id)
+        return await rank_captures_by_hybrid(
+            documents,
+            user_id=query.user_id,
+            query=query.q,
+            embedder=self._embedder,
+            rrf_k=HYBRID_RRF_K,
+            keyword_weight=HYBRID_KEYWORD_WEIGHT_STORED_TERMS
+            if use_stored_terms
+            else HYBRID_KEYWORD_WEIGHT,
+            keyword_ranking=keyword_ranking,
+        )
+
+    async def _rank_keyword(self, query: SearchCapturesQuery) -> list[UUID]:
+        """keyword 検索で、検索語の語を含む順(TF-IDF の点が高い順)の capture_id を返す。
+
+        順位の求め方は、実装で分かれる。`stored_terms` で準備ができているときは、保存した語から
+        求める(`_rank_by_stored_terms`)。本文は読まない。それ以外(`scan`、または準備ができて
+        いない間)は、所有者の完了した行の本文を全件読み、`rank_capture_by_keyword` で、検索のたびに
+        語に分けて求める。この場合の語の分け方は `tokenize_text` で、`self._tokenize` ではない。
+
+        どちらの順位も、同じ点の付け方(`tf x idf`)なので、検索語の分け方が同じなら、同じ並びになる。
+        分け方は、`scan` が `tokenize_text`、`stored_terms` が sudachi で違うので、並びは、完全には
+        一致しない。
+
+        準備の判定(`_should_use_stored_terms`)は、1 回の検索で 1 回だけ呼ぶ。判定は一定時間使い回す
+        とはいえ、結果を変数に持たずに複数回呼ぶと、途中で判定が変わったときに、`scan` と
+        `stored_terms` の結果が混ざるため。
+
+        Args:
+            query: 所有者、検索語、検索方式。
+
+        Returns:
+            点の高い順の capture_id。同点は capture_id の昇順。検索語の語を含む記録が無ければ
+            空。上限(`CAPTURE_SEARCH_LIMIT`)は、ここでは切らない。呼び出し側が、先頭から切る。
+        """
+
+        use_stored_terms = await self._should_use_stored_terms()
+        if use_stored_terms:
+            return await self._rank_by_stored_terms(query)
+        documents = await self._repository.list_search_documents(query.user_id)
+        return rank_capture_by_keyword(documents, user_id=query.user_id, query=query.q)
+
+    async def _rank_by_stored_terms(self, query: SearchCapturesQuery) -> list[UUID]:
+        """保存した語から、keyword の順位(TF-IDF の点が高い順の capture_id)を求める。
+
+        質問を `self._tokenize` で語に分け、その語を含む記録と出現回数(転置索引)、利用者の
+        完了した記録の数(idf の分母 N)を DB から引いて、`rank_by_stored_terms` で点を付ける。
+        本文は読まない。検索のたびに全件の本文を分け直す `scan` と違い、読むのは、質問の語に
+        当たる行だけで済む。
+
+        質問の分け方は、書き込み時に語を保存した分け方(`tokenize`)と同じでなければ、語が
+        一致しない。`scan` の `tokenize_text` ではない。
+
+        質問に語が 1 つも無いとき(記号だけなど)は、DB を引かずに空を返す。`scan` の
+        `rank_capture_by_keyword` と同じ扱い。
+
+        呼ぶ前に、`_should_use_stored_terms` で、語の表が最新であることを確かめておく。最新で
+        ない行が残っていると、その記録は、この順位に出てこない。ここでは、確かめない。
+
+        Args:
+            query: 所有者、検索語、検索方式。所有者の行だけを引く。
+
+        Returns:
+            点の高い順の capture_id。同点は capture_id の昇順。質問の語を含む記録が無ければ空。
+        """
+
+        terms = self._tokenize(query.q)
+        if not terms:
+            return []
+        postings = await self._repository.find_term_postings(
+            query.user_id, terms=list(dict.fromkeys(terms))
+        )
+        corpus_size = await self._repository.count_term_documents(query.user_id)
+        return rank_by_stored_terms(terms, postings=postings, corpus_size=corpus_size)
+
+    async def _should_use_stored_terms(self) -> bool:
+        """keyword の順位を、保存した語から求めてよいかを返す。
+
+        設定が `stored_terms` で、かつ、語の表が最新でない完了した Capture が 0 件のときだけ
+        True。語が欠けた記録は、保存した語で検索すると見つからないので、1 件でも残っていれば
+        False にして、呼び出し側は `scan` を使う。判定は `StoredTermsReadiness` が、一定時間
+        使い回す。
+
+        設定が `scan` のときは、判定(件数の問い合わせ)を呼ばない。語を使わない検索で、完了した
+        行の件数に比例する問い合わせを、走らせる必要は無いため。
+
+        keyword と hybrid の検索で、1 回の検索につき、1 回だけ呼ぶ。重みの選択と、keyword の
+        順位の取得で、別々に呼ぶと、判定が切り替わる瞬間に、2 つが食い違うため。
+
+        Returns:
+            保存した語を使ってよければ True。
+        """
+
+        if self._keyword_backend != CAPTURE_KEYWORD_BACKEND_STORED_TERMS:
+            return False
+        assert self._terms_readiness is not None
+        return await self._terms_readiness.is_ready(
+            partial(
+                self._repository.count_captures_without_current_terms,
+                tokenizer_version=CAPTURE_TERMS_TOKENIZER_VERSION,
+            )
+        )

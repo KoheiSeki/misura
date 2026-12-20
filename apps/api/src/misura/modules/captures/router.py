@@ -13,9 +13,11 @@ from misura.api.dependencies import get_principal
 from misura.api.openapi import problem_responses
 from misura.api.schemas import ApiResponse, ApiResponseWithMeta, CursorMeta
 from misura.auth.principal import Principal
+from misura.core.config import get_settings
 from misura.db.session import get_session
 from misura.modules.captures.constants import (
     CAPTURE_SEARCH_MODE_DEFAULT,
+    STORED_TERMS_READINESS_TTL,
     TODAY_DEFAULT_LIMIT,
     TODAY_MAX_LIMIT,
     CaptureSearchMode,
@@ -27,6 +29,7 @@ from misura.modules.captures.schemas import (
     ScenarioResponse,
     UpdateCaptureRequest,
 )
+from misura.modules.captures.search_readiness import StoredTermsReadiness
 from misura.modules.captures.service import CaptureService
 from misura.modules.captures.types import (
     Capture,
@@ -41,6 +44,8 @@ from misura.modules.captures.types import (
 from misura.modules.profiles.repository import ProfileRepository
 
 router = APIRouter(prefix="/captures", tags=["captures"])
+
+_stored_terms_readiness = StoredTermsReadiness(ttl=STORED_TERMS_READINESS_TTL)
 
 
 def _get_capture_service(
@@ -64,6 +69,8 @@ def _get_capture_service(
         generator=build_clarification_generator(),
         embedder=build_text_embedder(),
         profiles=profile,
+        keyword_backend=get_settings().keyword_search_backend,
+        terms_readiness=_stored_terms_readiness,
     )
 
 
