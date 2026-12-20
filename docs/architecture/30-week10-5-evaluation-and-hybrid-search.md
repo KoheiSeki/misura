@@ -577,10 +577,27 @@ semantic のみは、全体 0.973、言い換え 1.000。改訂 5 の 3 つの�
 
 レポート: `docs/ai/reports/2026-12-15-search-v4-{a-baseline,c-pgroonga,d-sudachi}.{json,md}`、重みの 22 通り(`...-search-v4-{sudachi,tfidf}-k<k>-w<w>.{json,md}`)、性能(`2026-12-15-keyword-latency-long.md`、`2026-12-15-keyword-latency-stored-terms.md`)。
 
+#### 採用の決定(D2、2026-12-20)
+
+**D2(sudachi の語を書き込み時に保存して引く keyword 検索)を採用し、既定にした。** 実装は 37。上の「採用の前に残っていること」のうち、次を片づけた。
+
+- **実際の DB での測定(通った)。** `docs/ai/reports/2026-12-20-keyword-latency-db.md`。5,000 件で p95 7.1 ms(上限 100 ms)、20,000 件で 62.1 ms(上限 500 ms)。順位は、質問 10 本すべてで、D の分け方の `rank_capture_by_keyword` と同じ。今の `scan` は、DB から本文を読む分を含めると、5,000 件でも 218 ms で、基準に届かない
+- **sudachipy を本番の依存に移した**(PR 17)。起動のとき、`stored_terms` なら辞書を先に読む
+- **hybrid は、`k=10`、keyword の重み 0.75**(`stored_terms` のとき)。`scan` は 0.25 のまま。`scan` を外すときに、重みを 1 つにする
+
+残っていること(採用の確定を妨げないが、本番に出すまでに要る):
+
+- 既存の記録の語を作り直す手段(作らないと決めた。本番へ出す前に決める)
+- Render でのメモリ(約 74 MB 増)と起動時間の確認
+- hybrid 全体(semantic の全件の読み込みを含む)の p95。keyword を速くしても、全体は遅いままでありうる(37 のリスク)
+- 本番の Supabase で pgroonga と MeCab が使えるかの確認(C2 の保留の条件)
+
+この結論の限界のうち、「性能は、疑似データのメモリ上の見積り」は、DB での測定で置き換わった。SLA の数字は、仮のまま。
+
 ### 記録に使ったレポート
 
 分類は 2026-11-30 と 2026-12-02 の 3 つ、検索は 2026-12-09 の 7 つ(tokenizer の改善の前後の 8 次元と 256 次元、改善後の 32、64、128 次元)。どれも、commit したコードで測り、`git_dirty` は false。
 
 v2 の測定は、2026-12-12 の 12 のレポート(`docs/ai/reports/2026-12-12-search-v2-provider-256d*.{json,md}`。`k` と重みの 12 通りで、それまでの既定の `k=60`、重み 1.0 を含む。1 つのレポートが、keyword、semantic、hybrid の 3 つを測っている)。どれも、commit したコードで測り、`git_dirty` は false。
 
-v3 の測定は、2026-12-13 の A(`2026-12-13-search-v3-a-baseline.{json,md}`)と、2026-12-15 の C(`2026-12-15-search-v3-c-pgroonga.{json,md}`)、D(`2026-12-15-search-v3-d-sudachi.{json,md}`)。keyword 検索の速さは `2026-12-15-keyword-latency.md`(`scripts/measure_keyword_latency.py` で測った)。どれも、commit したコードで測り、`git_dirty` は false。
+v3 の測定は、2026-12-13 の A(`2026-12-13-search-v3-a-baseline.{json,md}`)と、2026-12-15 の C(`2026-12-15-search-v3-c-pgroonga.{json,md}`)、D(`2026-12-15-search-v3-d-sudachi.{json,md}`)。keyword 検索の速さは `2026-12-15-keyword-latency.md`(`scripts/measure_keyword_latency.py` で測った)。DB を含む測定は、2026-12-20 の `2026-12-20-keyword-latency-db.md`。どれも、commit したコードで測り、`git_dirty` は false。
