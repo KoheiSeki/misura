@@ -278,7 +278,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 **デプロイの時期(2026-12-21、本人): デプロイは、当面、見送る。** 目的が学習で、費用を極力抑えたいため。ローカル(Docker の DB と Redis)で開発を続け、LLM、AI エージェント、LangGraph の学習に進む。デプロイは、卒業判定とポートフォリオの提出の時期に合わせて行う。**この文書の決定(構成、ツール、リージョン、ロールの分離、バックアップなど)は、有効なまま。実施だけを後ろにずらす。**
 
-- **今、進める作業:** 下の表の、デプロイを前提にしないコード(2、2b、2c、3、3b、4、4b、5、5b、5c)。ホスティングに関係なく、設計と実装の学習になり、あとのデプロイでの手戻りも減る。
+- **今、進める作業:** 下の表の、デプロイを前提にしないコード(2、2b、2b2、2c、3、3b、4、4b、5、5b、5c)。ホスティングに関係なく、設計と実装の学習になり、あとのデプロイでの手戻りも減る。
 - **後ろにずらす作業:** 6(`render.yaml`)、7、7b、8、9、9b、10、11(アカウントと画面での設定、デプロイ、測定、バックアップの演習)。
 - **デプロイするときの費用の最小化(案):** (a) 提出や面談の期間だけ、有料のインスタンスを動かし、普段は一時停止する(課金は動いた時間に比例する見込み。未確認)。(b) 常時動かすなら、Starter を 1 台に api と worker を同居させる(月 7 ドル。メモリは、測るまで分からない)。(c) デモのときだけ、ローカルの api を Cloudflare Tunnel(無料)で公開する。ほかは、すべて無料の範囲(Vercel の Hobby、Supabase の Free、Render の Key Value の Free、R2、GitHub Actions)。
 - **学習の費用:** ホスティングより、LLM の API が大きくなる。Jev と OpenAI の月の上限を、先に設定する。
@@ -290,8 +290,9 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 0 | この文書(運用の手順と、インフラの検討) | docs の PR | `docs/stored-terms-runbook-and-infrastructure` | なし |
 | 1 | **インフラ構成とツールを、まとめて決める**: 利用の規模(4-0)、リージョン、Redis、DB の接続方式、監視の道具、rate limit と費用の上限、構成図(4-1 から 4-9) | 決定。結果と構成図を 38 に書く(docs の PR) | `docs/infrastructure-decisions` | 0。Supabase の production project を作り、プーラーで `asyncpg` が動くかを試す。Render と Vercel のログ機能を確かめる |
 | 2 | `/health/live` と `/health/ready` | コード | `feat/health-endpoints` | なし(1 と並行できる) |
-| 2b | プーラー(セッションモード)に対応する DB 接続(`engine_options()`、`pool_pre_ping`)。ローカルのプーラーの設定 | コード | `feat/db-connection-for-pooler` | 1。接続先の URL は、Supabase の project ができてから |
-| 2c | RLS(ロールの分離、`set_config`、ポリシー、分離のテスト)(4-10) | コード | `feat/rls` | 2b。プーラーでのロールの接続の確認 |
+| 2b | プーラー(セッションモード)に対応する DB 接続(`engine_options()`、`pool_pre_ping`)。ローカルのプーラーの設定。api と worker の起動時に engine を作り、終了時に閉じる | コード | `feat/db-connection-for-pooler` | 1。ローカルのプーラーで確認済み(2026-12-22)。本番の URL は、デプロイの時期に |
+| 2b2 | **トランザクション境界の見直し**: capture と digest の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([41](./41-guide-db-connection-for-pooler.md) の 3-6) | コード | `refactor/short-capture-transactions` | 2b。RED のテストは 41 の 3-6 の表 |
+| 2c | RLS(ロールの分離、`set_config`、ポリシー、分離のテスト)(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
 | 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`)(4-10) | コード | `feat/correlation-id` | 3 |
 | 4 | 利用者ごとの rate limit(1 分あたり。ライブラリ + Redis)。あわせて、画面で、Vercel Firewall の rate limit と、OpenAI の hard limit と spend alert を設定する(4-9) | コード + 画面 | `feat/rate-limit-and-ai-cost-cap` | なし。Redis(1)。**公開の前に要る** |
