@@ -7,8 +7,6 @@ import pytest
 from profile_helpers import FakeProfileRepository, as_profile_repository
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.fake_clarification import FakeClarificationGenerator
-from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import FakeTextEmbedder
 from misura.ai.tokens import tokenize_text
 from misura.modules.captures import service as service_module
@@ -100,8 +98,6 @@ def _service(repository: FakeSearchRepository) -> CaptureService:
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        FakeCaptureClassifier(),
-        FakeClarificationGenerator(),
         FakeTextEmbedder(),
         as_profile_repository(FakeProfileRepository()),
     )
@@ -307,8 +303,6 @@ def _stored_terms_service(
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        FakeCaptureClassifier(),
-        FakeClarificationGenerator(),
         FakeTextEmbedder(),
         as_profile_repository(FakeProfileRepository()),
         tokenize=tokenize_text,

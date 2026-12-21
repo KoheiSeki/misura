@@ -9,169 +9,258 @@ from arq import Retry
 
 job_module = import_module("misura.jobs.process_capture_job")
 
+_INPUT = object()
+_ANALYSIS = object()
 
-class TransactionState:
+
+class _Scope:
+    """1 回の `session_scope()`。commit されたか、rollback されたかを残す。"""
+
     def __init__(self) -> None:
         self.committed = False
         self.rolled_back = False
 
 
-@asynccontextmanager
-async def _session_scope(state: TransactionState, session: object) -> AsyncGenerator[object]:
-    try:
-        yield session
-        state.committed = True
-    except Exception:
-        state.rolled_back = True
-        raise
+class _Harness:
+    """job が呼ぶ部品を、呼ばれた順と、そのときの session の開き具合を残す偽物に替える。"""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        claim_result: object | None = _INPUT,
+        claim_error: Exception | None = None,
+        analyze_error: Exception | None = None,
+        complete_error: Exception | None = None,
+        release_error: Exception | None = None,
+    ) -> None:
+        self.events: list[str] = []
+        self.scopes: list[_Scope] = []
+        self.scope_of: dict[str, int] = {}
+        self.open_sessions = 0
+        self.open_sessions_during_analyze: int | None = None
+        self.calls: dict[str, tuple[Any, ...]] = {}
+        self.logged: list[dict[str, Any]] = []
+        harness = self
+
+        @asynccontextmanager
+        async def session_scope() -> AsyncGenerator[object]:
+            scope = _Scope()
+            harness.scopes.append(scope)
+            harness.open_sessions += 1
+            try:
+                yield object()
+                scope.committed = True
+            except Exception:
+                scope.rolled_back = True
+                raise
+            finally:
+                harness.open_sessions -= 1
+
+        def record(event: str, *args: Any) -> None:
+            harness.events.append(event)
+            harness.calls[event] = args
+            # 呼ばれたとき、最後に開いた scope の番号
+            harness.scope_of[event] = len(harness.scopes) - 1
+
+        class FakeService:
+            def __init__(self, **kwargs: object) -> None:
+                del kwargs
+
+            async def claim_capture(self, capture_id: UUID, generation: int) -> object | None:
+                record("claim", capture_id, generation)
+                if claim_error is not None:
+                    raise claim_error
+                return claim_result
+
+            async def complete_capture(self, claimed: object, analysis: object) -> bool:
+                record("complete", claimed, analysis)
+                if complete_error is not None:
+                    raise complete_error
+                return True
+
+            async def release_for_retry(self, capture_id: UUID, generation: int) -> None:
+                record("release", capture_id, generation)
+                if release_error is not None:
+                    raise release_error
+
+            async def mark_processing_failed(self, capture_id: UUID, generation: int) -> None:
+                record("fail", capture_id, generation)
+
+        class FakeAnalyzer:
+            def __init__(self, **kwargs: object) -> None:
+                del kwargs
+
+            async def analyze(self, claimed: object) -> object:
+                record("analyze", claimed)
+                harness.open_sessions_during_analyze = harness.open_sessions
+                if analyze_error is not None:
+                    raise analyze_error
+                return _ANALYSIS
+
+        monkeypatch.setattr(job_module, "session_scope", session_scope)
+        monkeypatch.setattr(job_module, "CaptureRepository", lambda *, session: object())
+        monkeypatch.setattr(job_module, "ProfileRepository", lambda *, session: object())
+        monkeypatch.setattr(job_module, "CaptureService", FakeService)
+        monkeypatch.setattr(job_module, "CaptureAnalyzer", FakeAnalyzer)
+        monkeypatch.setattr(job_module, "build_capture_classifier", lambda: object())
+        monkeypatch.setattr(job_module, "build_clarification_generator", lambda: object())
+        monkeypatch.setattr(job_module, "build_text_embedder", lambda: object())
+        monkeypatch.setattr(
+            job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
+        )
+        monkeypatch.setattr(job_module, "retry_delay", lambda attempt: attempt * 5.0)
 
 
 @pytest.mark.asyncio
-async def test_process_capture_job_commits_successful_processing(
+async def test_job_claims_analyzes_and_completes_in_separate_transactions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    state = TransactionState()
-    session = object()
-    calls: list[tuple[UUID, int]] = []
-
-    class FakeService:
-        def __init__(
-            self,
-            *,
-            session: object,
-            repository: object,
-            classifier: object,
-            generator: object,
-            embedder: object,
-            profiles: object,
-        ) -> None:
-            pass
-
-        async def process_capture(self, capture_id: UUID, processing_generation: int) -> None:
-            calls.append((capture_id, processing_generation))
-
-    monkeypatch.setattr(job_module, "session_scope", lambda: _session_scope(state, session))
-    monkeypatch.setattr(job_module, "CaptureRepository", lambda *, session: object())
-    monkeypatch.setattr(job_module, "ProfileRepository", lambda *, session: object())
-    monkeypatch.setattr(job_module, "CaptureService", FakeService)
+    harness = _Harness(monkeypatch)
     capture_id = uuid7()
 
     await job_module.process_capture_job({"job_try": 2}, capture_id, processing_generation=3)
 
-    assert calls == [(capture_id, 3)]
-    assert state.committed is True
-    assert state.rolled_back is False
+    assert harness.events == ["claim", "analyze", "complete"]
+    assert harness.calls["claim"] == (capture_id, 3)
+    assert harness.calls["analyze"] == (_INPUT,)
+    assert harness.calls["complete"] == (_INPUT, _ANALYSIS)
+    # claim と complete は、別の transaction で、それぞれ commit する
+    assert len(harness.scopes) == 2
+    assert harness.scope_of["claim"] != harness.scope_of["complete"]
+    assert all(scope.committed for scope in harness.scopes)
+
+
+@pytest.mark.asyncio
+async def test_job_holds_no_session_while_the_analysis_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch)
+
+    await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
+
+    assert harness.open_sessions_during_analyze == 0
+    # claim の transaction は、AI を呼ぶ前に commit されている
+    assert harness.scopes[harness.scope_of["claim"]].committed is True
+
+
+@pytest.mark.asyncio
+async def test_job_stops_after_the_claim_when_the_job_does_not_apply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, claim_result=None)
+
+    await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
+
+    assert harness.events == ["claim"]
+    assert len(harness.scopes) == 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("attempt", [1, 2])
-async def test_process_capture_job_rolls_back_and_schedules_retry(
-    monkeypatch: pytest.MonkeyPatch,
-    attempt: int,
+async def test_job_releases_the_capture_then_schedules_a_retry_on_a_non_final_failure(
+    monkeypatch: pytest.MonkeyPatch, attempt: int
 ) -> None:
-    state = TransactionState()
-    session = object()
-
-    class FailingService:
-        def __init__(
-            self,
-            *,
-            session: object,
-            repository: object,
-            classifier: object,
-            generator: object,
-            embedder: object,
-            profiles: object,
-        ) -> None:
-            pass
-
-        async def process_capture(self, capture_id: UUID, processing_generation: int) -> None:
-            raise RuntimeError("processing failed")
-
-    monkeypatch.setattr(job_module, "session_scope", lambda: _session_scope(state, session))
-    monkeypatch.setattr(job_module, "CaptureRepository", lambda *, session: object())
-    monkeypatch.setattr(job_module, "ProfileRepository", lambda *, session: object())
-    monkeypatch.setattr(job_module, "CaptureService", FailingService)
-    logged: list[dict[str, Any]] = []
-    monkeypatch.setattr(job_module, "log_job_failure", lambda **kwargs: logged.append(kwargs))
-    monkeypatch.setattr(job_module, "retry_delay", lambda attempt: attempt * 5.0)
+    harness = _Harness(monkeypatch, analyze_error=RuntimeError("provider failed"))
+    capture_id = uuid7()
 
     with pytest.raises(Retry) as retry:
-        await job_module.process_capture_job({"job_try": attempt}, uuid7(), processing_generation=1)
+        await job_module.process_capture_job(
+            {"job_try": attempt}, capture_id, processing_generation=2
+        )
 
-    assert state.committed is False
-    assert state.rolled_back is True
+    # release を先に書く。書かないと、再試行の claim が、processing の行に負けて、何もしない
+    assert harness.events == ["claim", "analyze", "release"]
+    assert harness.calls["release"] == (capture_id, 2)
+    release_scope = harness.scopes[harness.scope_of["release"]]
+    assert release_scope.committed is True
+    assert harness.scope_of["release"] != harness.scope_of["claim"]
     assert retry.value.defer_score == attempt * 5_000
     assert isinstance(retry.value.__cause__, RuntimeError)
-    assert logged[0]["attempt"] == attempt
+    assert harness.logged[0]["attempt"] == attempt
 
 
 @pytest.mark.asyncio
-async def test_process_capture_job_commits_failed_status_in_separate_transaction(
+async def test_job_releases_the_capture_when_the_completion_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    processing_state = TransactionState()
-    failure_state = TransactionState()
-    processing_session = object()
-    failure_session = object()
-    scopes = iter(
-        [
-            _session_scope(processing_state, processing_session),
-            _session_scope(failure_state, failure_session),
-        ]
+    harness = _Harness(monkeypatch, complete_error=RuntimeError("write failed"))
+
+    with pytest.raises(Retry):
+        await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
+
+    assert harness.events == ["claim", "analyze", "complete", "release"]
+
+
+@pytest.mark.asyncio
+async def test_job_still_schedules_a_retry_when_the_release_itself_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # release の書き込みが失敗しても、行は processing のまま残り、回復が拾う。
+    # release の失敗で、元の失敗と、再試行の予約を、隠さない
+    harness = _Harness(
+        monkeypatch,
+        analyze_error=RuntimeError("provider failed"),
+        release_error=RuntimeError("database is down"),
     )
-    marked_failed: list[tuple[UUID, int]] = []
 
-    class FailingService:
-        def __init__(
-            self,
-            *,
-            session: object,
-            repository: object,
-            classifier: object,
-            generator: object,
-            embedder: object,
-            profiles: object,
-        ) -> None:
-            del classifier, embedder
-            self._session = session
+    with pytest.raises(Retry) as retry:
+        await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
 
-        async def process_capture(self, capture_id: UUID, processing_generation: int) -> None:
-            raise RuntimeError("processing failed")
+    assert harness.events == ["claim", "analyze", "release"]
+    assert isinstance(retry.value.__cause__, RuntimeError)
+    assert str(retry.value.__cause__) == "provider failed"
 
-        async def mark_processing_failed(
-            self, capture_id: UUID, processing_generation: int
-        ) -> None:
-            assert self._session is failure_session
-            marked_failed.append((capture_id, processing_generation))
 
-    monkeypatch.setattr(job_module, "session_scope", lambda: next(scopes))
-    monkeypatch.setattr(job_module, "CaptureRepository", lambda *, session: object())
-    monkeypatch.setattr(job_module, "ProfileRepository", lambda *, session: object())
-    monkeypatch.setattr(job_module, "CaptureService", FailingService)
-    logged: list[dict[str, Any]] = []
-    monkeypatch.setattr(job_module, "log_job_failure", lambda **kwargs: logged.append(kwargs))
+@pytest.mark.asyncio
+async def test_job_marks_the_capture_failed_in_a_separate_transaction_on_the_final_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, analyze_error=RuntimeError("processing failed"))
     capture_id = uuid7()
 
     with pytest.raises(RuntimeError, match="processing failed"):
         await job_module.process_capture_job({"job_try": 3}, capture_id, processing_generation=2)
 
-    assert processing_state.rolled_back is True
-    assert processing_state.committed is False
-    assert failure_state.committed is True
-    assert failure_state.rolled_back is False
-    assert marked_failed == [(capture_id, 2)]
-    assert logged[0]["attempt"] == 3
+    assert harness.events == ["claim", "analyze", "fail"]
+    assert harness.calls["fail"] == (capture_id, 2)
+    assert harness.scopes[harness.scope_of["fail"]].committed is True
+    assert harness.scope_of["fail"] != harness.scope_of["claim"]
+    assert harness.logged[0]["attempt"] == 3
 
 
 @pytest.mark.asyncio
-async def test_process_capture_job_ignores_attempt_above_limit(
+async def test_job_schedules_a_retry_without_a_release_when_the_claim_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        job_module,
-        "session_scope",
-        lambda: pytest.fail("session must not be opened"),
-    )
+    # claim が失敗した transaction は rollback され、行は pending のまま。戻す必要は無い
+    harness = _Harness(monkeypatch, claim_error=RuntimeError("database is down"))
+
+    with pytest.raises(Retry):
+        await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
+
+    assert harness.events == ["claim"]
+    assert harness.scopes[0].rolled_back is True
+
+
+@pytest.mark.asyncio
+async def test_job_marks_the_capture_failed_when_the_claim_fails_on_the_final_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pending のまま、failed にしないと、回復の対象にならず、利用者も再試行できないまま残る
+    harness = _Harness(monkeypatch, claim_error=RuntimeError("database is down"))
+
+    with pytest.raises(RuntimeError, match="database is down"):
+        await job_module.process_capture_job({"job_try": 3}, uuid7(), processing_generation=1)
+
+    assert harness.events == ["claim", "fail"]
+
+
+@pytest.mark.asyncio
+async def test_job_ignores_an_attempt_above_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = _Harness(monkeypatch)
 
     await job_module.process_capture_job({"job_try": 4}, uuid7(), processing_generation=1)
+
+    assert harness.events == []
+    assert harness.scopes == []

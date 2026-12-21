@@ -14,21 +14,17 @@ job_module = import_module("misura.jobs.generate_digest_report_job")
 # spec: 3 回目の失敗で failed にする
 _FINAL_ATTEMPT = 3
 
+_PREPARED = object()
+_COMPLETION = object()
 
-class TransactionState:
-    def __init__(self) -> None:
+
+class _Scope:
+    """1 回の `session_scope()`。どの session か、commit されたか、rollback されたかを残す。"""
+
+    def __init__(self, session: object) -> None:
+        self.session = session
         self.committed = False
         self.rolled_back = False
-
-
-@asynccontextmanager
-async def _session_scope(state: TransactionState, session: object) -> AsyncGenerator[object]:
-    try:
-        yield session
-        state.committed = True
-    except Exception:
-        state.rolled_back = True
-        raise
 
 
 class FakeDigestRepository:
@@ -49,40 +45,120 @@ def _reset_failed() -> None:
     FakeDigestRepository.failed = []
 
 
-def _patch_job(
-    monkeypatch: pytest.MonkeyPatch, service: type, scopes: list[Any]
-) -> list[dict[str, Any]]:
-    iterator = iter(scopes)
-    logged: list[dict[str, Any]] = []
-    monkeypatch.setattr(job_module, "session_scope", lambda: next(iterator))
-    monkeypatch.setattr(job_module, "DigestRepository", FakeDigestRepository)
-    monkeypatch.setattr(job_module, "CaptureRepository", lambda session: object())
-    monkeypatch.setattr(job_module, "DigestService", service)
-    monkeypatch.setattr(job_module, "log_job_failure", lambda **kwargs: logged.append(kwargs))
-    return logged
+class _Harness:
+    """job が呼ぶ部品を、呼ばれた順と、そのときの session の開き具合を残す偽物に替える。"""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        prepared: object | None = _PREPARED,
+        prepare_error: Exception | None = None,
+        compose_error: Exception | None = None,
+        complete_error: Exception | None = None,
+    ) -> None:
+        self.events: list[str] = []
+        self.scopes: list[_Scope] = []
+        self.calls: dict[str, tuple[Any, ...]] = {}
+        self.open_sessions = 0
+        self.open_sessions_during_compose: int | None = None
+        self.logged: list[dict[str, Any]] = []
+        harness = self
+
+        @asynccontextmanager
+        async def session_scope() -> AsyncGenerator[object]:
+            scope = _Scope(object())
+            harness.scopes.append(scope)
+            harness.open_sessions += 1
+            try:
+                yield scope.session
+                scope.committed = True
+            except Exception:
+                scope.rolled_back = True
+                raise
+            finally:
+                harness.open_sessions -= 1
+
+        class FakeService:
+            def __init__(self, **kwargs: object) -> None:
+                del kwargs
+
+            async def prepare_report(self, report_id: UUID) -> object | None:
+                harness.events.append("prepare")
+                harness.calls["prepare"] = (report_id,)
+                if prepare_error is not None:
+                    raise prepare_error
+                return prepared
+
+            async def complete_generated_report(self, report_id: UUID, completion: object) -> bool:
+                harness.events.append("complete")
+                harness.calls["complete"] = (report_id, completion)
+                if complete_error is not None:
+                    raise complete_error
+                return True
+
+        class FakeComposer:
+            def __init__(self, **kwargs: object) -> None:
+                del kwargs
+
+            async def compose(self, prepared_input: object) -> object:
+                harness.events.append("compose")
+                harness.calls["compose"] = (prepared_input,)
+                harness.open_sessions_during_compose = harness.open_sessions
+                if compose_error is not None:
+                    raise compose_error
+                return _COMPLETION
+
+        monkeypatch.setattr(job_module, "session_scope", session_scope)
+        monkeypatch.setattr(job_module, "DigestRepository", FakeDigestRepository)
+        monkeypatch.setattr(job_module, "CaptureRepository", lambda session: object())
+        monkeypatch.setattr(job_module, "DigestService", FakeService)
+        monkeypatch.setattr(job_module, "DigestComposer", FakeComposer)
+        monkeypatch.setattr(job_module, "build_review_summarizer", lambda: object())
+        monkeypatch.setattr(
+            job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
+        )
 
 
 @pytest.mark.asyncio
-async def test_job_commits_a_successful_generation(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = TransactionState()
-    generated: list[UUID] = []
-
-    class FakeService:
-        def __init__(self, *, digests: object, captures: object, summarizer: object) -> None:
-            pass
-
-        async def generate_report(self, report_id: UUID) -> None:
-            generated.append(report_id)
-
-    _patch_job(monkeypatch, FakeService, [_session_scope(state, object())])
+async def test_job_prepares_composes_and_completes_in_separate_transactions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch)
     report_id = uuid7()
 
     await job_module.generate_digest_report_job({"job_try": 2}, report_id)
 
-    assert generated == [report_id]
-    assert state.committed is True
-    assert state.rolled_back is False
+    assert harness.events == ["prepare", "compose", "complete"]
+    assert harness.calls["prepare"] == (report_id,)
+    assert harness.calls["compose"] == (_PREPARED,)
+    assert harness.calls["complete"] == (report_id, _COMPLETION)
+    assert len(harness.scopes) == 2
+    assert all(scope.committed for scope in harness.scopes)
     assert FakeDigestRepository.failed == []
+
+
+@pytest.mark.asyncio
+async def test_job_holds_no_session_while_the_summary_is_composed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch)
+
+    await job_module.generate_digest_report_job({"job_try": 1}, uuid7())
+
+    assert harness.open_sessions_during_compose == 0
+
+
+@pytest.mark.asyncio
+async def test_job_stops_after_preparing_when_there_is_nothing_to_do(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, prepared=None)
+
+    await job_module.generate_digest_report_job({"job_try": 1}, uuid7())
+
+    assert harness.events == ["prepare"]
+    assert len(harness.scopes) == 1
 
 
 @pytest.mark.asyncio
@@ -90,27 +166,32 @@ async def test_job_commits_a_successful_generation(monkeypatch: pytest.MonkeyPat
 async def test_job_schedules_a_retry_before_the_final_attempt(
     monkeypatch: pytest.MonkeyPatch, attempt: int
 ) -> None:
-    state = TransactionState()
-
-    class FailingService:
-        def __init__(self, *, digests: object, captures: object, summarizer: object) -> None:
-            pass
-
-        async def generate_report(self, report_id: UUID) -> None:
-            raise RuntimeError("generation failed")
-
-    logged = _patch_job(monkeypatch, FailingService, [_session_scope(state, object())])
+    harness = _Harness(monkeypatch, compose_error=RuntimeError("generation failed"))
 
     with pytest.raises(Retry) as retry:
         await job_module.generate_digest_report_job({"job_try": attempt}, uuid7())
 
-    assert state.committed is False
-    assert state.rolled_back is True
+    # digest は、processing の状態を持たない。行は pending のまま、次の試行が、そのまま進める
+    assert harness.events == ["prepare", "compose"]
     assert retry.value.defer_score is not None
     assert retry.value.defer_score > 0
     assert isinstance(retry.value.__cause__, RuntimeError)
-    assert logged[0]["attempt"] == attempt
+    assert harness.logged[0]["attempt"] == attempt
     # 最終試行より前は、failed にしない。次の試行で成功するかもしれない
+    assert FakeDigestRepository.failed == []
+
+
+@pytest.mark.asyncio
+async def test_job_schedules_a_retry_when_the_completion_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, complete_error=RuntimeError("write failed"))
+
+    with pytest.raises(Retry):
+        await job_module.generate_digest_report_job({"job_try": 1}, uuid7())
+
+    assert harness.events == ["prepare", "compose", "complete"]
+    assert harness.scopes[-1].rolled_back is True
     assert FakeDigestRepository.failed == []
 
 
@@ -118,41 +199,22 @@ async def test_job_schedules_a_retry_before_the_final_attempt(
 async def test_job_marks_failed_on_the_final_attempt_in_a_separate_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    generation_state = TransactionState()
-    failure_state = TransactionState()
-    generation_session = object()
-    failure_session = object()
-
-    class FailingService:
-        def __init__(self, *, digests: object, captures: object, summarizer: object) -> None:
-            pass
-
-        async def generate_report(self, report_id: UUID) -> None:
-            raise RuntimeError("raw title: 牛乳を買う")
-
-    logged = _patch_job(
-        monkeypatch,
-        FailingService,
-        [
-            _session_scope(generation_state, generation_session),
-            _session_scope(failure_state, failure_session),
-        ],
-    )
+    harness = _Harness(monkeypatch, compose_error=RuntimeError("raw title: 牛乳を買う"))
     report_id = uuid7()
 
     with pytest.raises(RuntimeError):
         await job_module.generate_digest_report_job({"job_try": _FINAL_ATTEMPT}, report_id)
 
-    # 失敗した処理の session は rollback 済みなので、failed への更新は別の session で行う
-    assert generation_state.rolled_back is True
-    assert failure_state.committed is True
+    # failed への更新は、別の session で行う。error_code は理由の種類だけ
     [(session, failed_id, error_code)] = FakeDigestRepository.failed
-    assert session is failure_session
+    assert session is harness.scopes[-1].session
+    assert session is not harness.scopes[0].session
+    assert harness.scopes[-1].committed is True
     assert failed_id == report_id
-    # error_code は理由の種類だけ。例外のメッセージ(本文の断片を含み得る)は入れない
+    # 例外のメッセージ(本文の断片を含み得る)は入れない
     assert error_code == "generation_failed"
     assert "牛乳" not in error_code
-    assert logged[0]["attempt"] == _FINAL_ATTEMPT
+    assert harness.logged[0]["attempt"] == _FINAL_ATTEMPT
 
 
 @pytest.mark.asyncio
@@ -160,21 +222,7 @@ async def test_job_marks_a_provider_failure_with_its_own_error_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # LLM の一時的な障害は、画面で「要約を作れなかった」と出し分けるため、別の識別子にする
-    class ProviderFailingService:
-        def __init__(self, *, digests: object, captures: object, summarizer: object) -> None:
-            pass
-
-        async def generate_report(self, report_id: UUID) -> None:
-            raise ReviewProviderError()
-
-    _patch_job(
-        monkeypatch,
-        ProviderFailingService,
-        [
-            _session_scope(TransactionState(), object()),
-            _session_scope(TransactionState(), object()),
-        ],
-    )
+    _Harness(monkeypatch, compose_error=ReviewProviderError())
     report_id = uuid7()
 
     with pytest.raises(ReviewProviderError):
@@ -188,12 +236,10 @@ async def test_job_marks_a_provider_failure_with_its_own_error_code(
 @pytest.mark.asyncio
 async def test_job_does_nothing_after_the_final_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
     # 通常は arq が実行前に止める。防御的に、何も変えない
-    class UnexpectedService:
-        def __init__(self, *, digests: object, captures: object, summarizer: object) -> None:
-            raise AssertionError("the service must not be built")
-
-    _patch_job(monkeypatch, UnexpectedService, [])
+    harness = _Harness(monkeypatch)
 
     await job_module.generate_digest_report_job({"job_try": _FINAL_ATTEMPT + 1}, uuid7())
 
+    assert harness.events == []
+    assert harness.scopes == []
     assert FakeDigestRepository.failed == []

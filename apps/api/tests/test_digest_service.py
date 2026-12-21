@@ -15,13 +15,13 @@ from digest_helpers import (
     FakeCaptureRepository,
     FakeDigestRepository,
     FakeSummarizer,
+    GenerationPipeline,
+    build_pipeline,
     make_candidate,
     make_report,
     title_of,
 )
 
-from misura.ai.review_summary import ReviewSummarizer
-from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.constants import (
     DIGEST_KIND_DAILY,
     DIGEST_STATUS_FAILED,
@@ -29,8 +29,6 @@ from misura.modules.digests.constants import (
     DIGEST_STATUS_READY,
 )
 from misura.modules.digests.errors import DigestReportNotFoundError, DigestReportNotRetryableError
-from misura.modules.digests.repository import DigestRepository
-from misura.modules.digests.service import DigestService
 from misura.modules.digests.types import (
     ListDigestReportsQuery,
 )
@@ -41,12 +39,9 @@ def _service(
     captures: FakeCaptureRepository | None = None,
     *,
     now: datetime = NOW,
-) -> DigestService:
-    return DigestService(
-        digests=cast(DigestRepository, digests),
-        captures=cast(CaptureRepository, captures or FakeCaptureRepository()),
-        summarizer=cast(ReviewSummarizer, FakeSummarizer()),
-        clock=lambda: now,
+) -> GenerationPipeline:
+    return build_pipeline(
+        digests, captures or FakeCaptureRepository(), FakeSummarizer(), clock=lambda: now
     )
 
 

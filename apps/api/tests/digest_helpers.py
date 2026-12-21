@@ -1,14 +1,18 @@
 """ダイジェストの service と job のテストが共有する fake と、値を作る補助。"""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any, cast
 from uuid import UUID
 
-from misura.ai.review_summary import WeeklyReviewInput
+from misura.modules.digests.composer import DigestComposer
+
+from misura.ai.review_summary import ReviewSummarizer, WeeklyReviewInput
 from misura.modules.captures.constants import (
     CAPTURE_STATUS_COMPLETED,
 )
+from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.today import TodayCandidate
 from misura.modules.captures.types import (
     Capture,
@@ -18,6 +22,8 @@ from misura.modules.digests.constants import (
     DIGEST_KIND_DAILY,
     DIGEST_STATUS_PENDING,
 )
+from misura.modules.digests.repository import DigestRepository
+from misura.modules.digests.service import DigestService
 from misura.modules.digests.types import (
     ActiveUser,
     DigestReport,
@@ -252,3 +258,44 @@ class FakeSummarizer:
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
+
+
+class GenerationPipeline:
+    """job が行う prepare、compose、complete の順を、1 つにした試験用の入口。
+
+    生成の中身(日次の集計、週次の要約、空の週)の試験を、トランザクションを分けたあとも、
+    そのまま使うための入口。分け方そのものの試験は、`prepare_report` などを直接呼ぶ。
+    ほかのメソッド(`schedule_due_reports` など)は、サービスにそのまま任せる。
+    """
+
+    def __init__(self, service: DigestService, composer: DigestComposer) -> None:
+        self.service = service
+        self.composer = composer
+
+    async def generate_report(self, report_id: UUID) -> None:
+        prepared = await self.service.prepare_report(report_id)
+        if prepared is None:
+            return
+        completion = await self.composer.compose(prepared)
+        await self.service.complete_generated_report(report_id, completion)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.service, name)
+
+
+def build_pipeline(
+    digests: FakeDigestRepository,
+    captures: FakeCaptureRepository,
+    summarizer: FakeSummarizer,
+    *,
+    clock: Callable[[], datetime],
+) -> GenerationPipeline:
+    """fake のリポジトリと要約器から、サービスと、DB を使わない組み立て器の組を作る。"""
+
+    service = DigestService(
+        digests=cast(DigestRepository, digests),
+        captures=cast(CaptureRepository, captures),
+        clock=clock,
+    )
+    composer = DigestComposer(summarizer=cast(ReviewSummarizer, summarizer))
+    return GenerationPipeline(service, composer)
