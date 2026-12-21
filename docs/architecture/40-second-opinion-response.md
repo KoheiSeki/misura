@@ -21,7 +21,7 @@
 | 高 | Outbox | 世代の守り、状態の条件付き更新、リトライ、上限が、すでにある。残る穴(AI の呼び出しの二重)は、上限までに収まるので許容(3-3) | 設計はある。テストの有無は未確認 |
 | 高 | Rate limit | 層ごとに分ける。利用者ごとの制限は、アプリの中に、`limits`(非同期の Redis)で作る(3-4) | 決定。実装はこれから |
 | 高 | コスト | AI の提供元の上限、利用者ごとの月の回数の上限、1 分あたりの rate limit、使用量の記録(3-5) | 一部は未決(6 節) |
-| 中 | DB | Transaction Pooler を採用。`statement_cache_size=0` などで対応する(3-6) | 決定。実装はこれから |
+| 中 | DB | Transaction Pooler を採用。`statement_cache_size=0` などで対応する(3-6) | 決定。**2026-12-22 に、セッションモードへ変更**(38 の 4-2)。prepared statement を切ると、往復が約 2 回増えるため |
 | 中 | 監視 | Sentry、LangSmith、`/health/pipeline`(3-7) | 決定。実装はこれから |
 | 中 | リージョン | Render と Supabase は Singapore。デプロイ先で測る(3-8) | 決定。未測定 |
 | 中 | セキュリティ | CSRF、CORS、Cookie、秘密情報(3-9) | 確認した。Cookie の変更は検討中 |
@@ -38,12 +38,13 @@
   - **api は、トランザクションの先頭で `set_config('app.user_id', …, true)`。** トランザクションの中だけ有効なので、Transaction Pooler と相性が良い。設定が無ければ、行は 1 件も見えない(失敗の側に倒れる)。
   - **ポリシー:** `using (user_id = current_setting('app.user_id', true)::uuid)`。8 つの表(`profiles`、`captures`、`outbox_events`、`capture_scenarios`、`capture_embeddings`、`digest_reports`、`capture_term_sets`、`capture_terms`)は、すべて `user_id` を持つ(migration で確認した)。新しい表は、最初から RLS 付きで作る。
   - **多重の防御:** アプリの `user_id` の条件と、分離のテストも残す。
-- **未確認:** Supabase のプーラーで、別のロールで接続できるか(ユーザー名は `[ROLE].[PROJECT-REF]`、ポート 6543。transaction モードで custom ロールを使う例は、公式の文書に見つからなかった)。RLS の下での検索の性能(実装後に再測定する)。
+- **確認した(2026-12-21):** ローカルの Supavisor(transaction モード)で、custom ロールの接続が動く(ユーザー名は `[ROLE].[tenant の id]`。[41](./41-guide-db-connection-for-pooler.md) の 8 節の E2)。本番のプーラーは、デプロイの時期に確かめる。**未確認:** RLS の下での検索の性能(実装後に再測定する)。
 
 ### 3-2. Redis と永続化
 
 - **Redis をジョブの唯一の保存先にしない(レビューの推奨のとおり)。** outbox は DB にあり、正。enqueue に失敗した行は `pending` のまま、5 秒ごとの cron で再送される。enqueue 済みの job が Redis から失われても、`recover_stalled_work` が、**10 分動かない `pending` と `processing` を、5 分ごとの実行で拾い直す**(世代を上げて、outbox に積み直す)。
 - **最悪の遅れ:** Redis が空になっても、10 分から 15 分の遅れで、Capture の処理が再開する。
+- **訂正(2026-12-21):** 上の復旧は、今の実装では、成り立たない場合がある。`recover_stalled_work` が拾うのは `processing` の行だけで、`process_capture_job` は、状態の更新から完了までを 1 つのトランザクションで行うため、`processing` は他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま残り、拾われない。トランザクションを分ける修正を、先に行う([41](./41-guide-db-connection-for-pooler.md) の 3-6)。
 - **決定: Render の Key Value の Free で始める。** 利用者がごく少数で、無料の範囲で始める方針のため。
   - Free は、データがメモリだけ。25 MB、接続 50、workspace に 1 つ。再起動と停止で消える。Render が、いつでも再起動しうる。
   - 有料(月 10 ドルほど。二次情報)は、ディスクへの永続化が既定で有効(1 秒ごと)。
@@ -64,7 +65,7 @@
 | ジョブ状態 | `pending`、`processing`、`completed`、`failed` が DB の列にある |
 | worker 停止: processing の回収 | `recover_stalled_work`(3-2) |
 
-- **残る穴:** worker が AI(Jev、LLM)を呼んだあと、完了の更新の前に止まると、復旧が再実行し、同じ AI の呼び出しが繰り返される。AI の呼び出しは、DB のトランザクションの外にあるため、世代の仕組みでも防げない。結果は同じだが、費用が二重にかかる。
+- **残る穴:** worker が AI(Jev、LLM)を呼んだあと、commit の前に止まると、同じ AI の呼び出しが繰り返される。`process_capture_job` は、状態の更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**(`session_scope` 1 回)で行う。止まると、すべて rollback され、Capture は `pending` に戻り、`recover_stalled_work` が拾い直す。結果は同じだが、AI の費用が二重にかかる。(2026-12-21 訂正: 以前は、AI の呼び出しが、DB のトランザクションの外にあると書いたが、実際は、中にある。[41](./41-guide-db-connection-for-pooler.md) の 3-6)
 - **判断: 許容する。** 試行回数に上限があるので、二重の費用は、その上限までに収まる。AI 使用量の記録(3-5)で、二重の呼び出しも見える(`processing_generation` を記録する)。
 - **未確認:** 重複した job が来ても結果が変わらないことを、テストで確かめているか。無ければ足す。
 
@@ -108,11 +109,11 @@
 | Prepared Statements の制限 | `statement_cache_size=0`(asyncpg)。SQLAlchemy の dialect の cache も確認する |
 | セッション状態への依存 | 今のコードは、トランザクションをまたぐ状態を使っていない(advisory lock、`SET`、`LISTEN`/`NOTIFY` が無いことを確認した)。`FOR UPDATE SKIP LOCKED` は、トランザクションの中で完結するので問題ない |
 | 接続単位で保持する設定 | RLS の `app.user_id` は、`set_config(…, true)` で、トランザクションの中だけ有効にする |
-| トランザクション外の DB 操作 | api と worker の両方で、接続方式とトランザクション境界を確認する。AI の呼び出しは、意図してトランザクションの外に置く(3-3) |
+| トランザクション外の DB 操作 | api と worker の両方で、接続方式とトランザクション境界を確認する。今は、AI の呼び出しが、トランザクションの中にある(`process_capture_job`、`generate_digest_report_job`)。Pooler では、トランザクションの間、サーバー側の接続を握る。短くする案は [41](./41-guide-db-connection-for-pooler.md) の 3-6 |
 | migration | Pooler を通さず、直接の接続かセッションモードで流す |
-| プール | `NullPool`、または小さいプール。今は、1 プロセス最大 5 接続 |
+| プール | 小さいプール(1 プロセス最大 5 接続、`pool_pre_ping`)。2026-12-22 の変更で、セッションモード |
 
-- **未確認:** ローカルの統合テストは、プーラーを通らない。transaction モードで動くことは、デプロイ先で確かめる。
+- **確認した(2026-12-21):** ローカルの Supavisor(transaction モード)で、既定の設定は失敗し(180 件中 130 件)、`statement_cache_size=0` などの設定で成功することを確かめた([41](./41-guide-db-connection-for-pooler.md) の 8 節)。本番のプーラーは、デプロイの時期に確かめる。
 
 ### 3-7. 監視とログ
 
@@ -169,7 +170,7 @@
 
 | 提案 | 回答 |
 | --- | --- |
-| A. worker の自動復旧 | **すでにある**(`recover_stalled_work`)。`processing` のまま 10 分動かないものを、5 分ごとに拾い直す。滞留の監視(`/health/pipeline`)を足す |
+| A. worker の自動復旧 | `recover_stalled_work` がある(`processing` のまま 10 分動かないものを、5 分ごとに拾い直す)。**ただし、今の実装では、`processing` が他から見えないため、効かない場合がある**(3-2 の訂正)。トランザクションを分けて直す。滞留の監視(`/health/pipeline`)を足す |
 | B. AI 使用量の管理 | **受け入れた**(3-5)。日次と月次の推定費用は、今は作らない(6 節) |
 | C. バックアップと復旧(RPO と RTO) | **受け入れた。** 下の 4-1 |
 
@@ -179,7 +180,7 @@
 - **Supabase の Free:** 自動のバックアップが無い。1 週間ほど DB の操作が少ないと、project が止まる(pause)。DB の上限は 500 MB(語の表が大きくなるので、サイズを測る)。Pro は日次のバックアップを 7 日分。PITR は有料の追加機能で、この規模には見合わない(見送り)。
 - **案 A(採用):** GitHub Actions の定時実行で、毎日 `pg_dump` し、暗号化して、Cloudflare R2 に置く(無料の枠 10 GB、取り出し無料)。保持は、毎日分を 7 日、毎週分を 4 週。dump は個人の記録を含むので、`age` などで暗号化し、鍵はリポジトリの外に別に保管する。
 - **復旧の演習:** 招待の前に 1 回。Free は active な project を 2 つまで持てるので、2 つ目に dump を戻して、アプリが動くか見る。手順と所要時間を、運用の文書に残す(RTO の根拠になる)。
-- **未確認:** GitHub Actions の無料の分数(公式の記載は月 2,000 分。単位が金額に変わったという二次情報がある)。GitHub の runner から Supabase への接続(直接の接続は IPv6 のみの見込みで、session モードのプーラーを使う案)。
+- **未確認:** GitHub Actions の無料の分数(公式の記載は月 2,000 分。単位が金額に変わったという二次情報がある)。GitHub の runner から Supabase への接続: 直接の接続は IPv6 のみ(IPv4 には、有料の add-on)と、公式の文書で確認した。**session モードのプーラー(IPv4 で届く)を使う**。実際の接続は、未実施。
 - **Redis の消失:** データの損失は無い(outbox が DB にある)。api と worker は、状態を持たず、git から作り直せる。RTO を決めるのは、DB の復旧。
 
 ## 5. 総合評価の項目への回答
@@ -214,7 +215,7 @@
 
 **未確認(実施か確認が要るもの):**
 
-- Supabase のプーラーで、api と worker が別のロールで接続できるか
+- 本番の Supabase のプーラーで、api と worker が別のロールで接続できるか(ローカルでは確認済み)
 - RLS の下での、検索の性能
 - 重複した job の冪等性を確かめるテストの有無
 - 空の Redis からの復旧(ステージングでの試験)
