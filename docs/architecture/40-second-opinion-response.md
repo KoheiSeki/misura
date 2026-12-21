@@ -44,7 +44,7 @@
 
 - **Redis をジョブの唯一の保存先にしない(レビューの推奨のとおり)。** outbox は DB にあり、正。enqueue に失敗した行は `pending` のまま、5 秒ごとの cron で再送される。enqueue 済みの job が Redis から失われても、`recover_stalled_work` が、**10 分動かない `pending` と `processing` を、5 分ごとの実行で拾い直す**(世代を上げて、outbox に積み直す)。
 - **最悪の遅れ:** Redis が空になっても、10 分から 15 分の遅れで、Capture の処理が再開する。
-- **訂正(2026-12-21):** 上の復旧は、今の実装では、成り立たない場合がある。`recover_stalled_work` が拾うのは `processing` の行だけで、`process_capture_job` は、状態の更新から完了までを 1 つのトランザクションで行うため、`processing` は他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま残り、拾われない。トランザクションを分ける修正を、先に行う([41](./41-guide-db-connection-for-pooler.md) の 3-6)。
+- **訂正(2026-12-21):** 上の復旧は、今の実装では、成り立たない場合がある。`recover_stalled_work` が拾うのは `processing` の行だけで、`process_capture_job` は、状態の更新から完了までを 1 つのトランザクションで行うため、`processing` は他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま残り、拾われない。トランザクションを分ける修正を、先に行う([42](./42-guide-short-capture-transactions.md))。
 - **決定: Render の Key Value の Free で始める。** 利用者がごく少数で、無料の範囲で始める方針のため。
   - Free は、データがメモリだけ。25 MB、接続 50、workspace に 1 つ。再起動と停止で消える。Render が、いつでも再起動しうる。
   - 有料(月 10 ドルほど。二次情報)は、ディスクへの永続化が既定で有効(1 秒ごと)。
@@ -65,7 +65,7 @@
 | ジョブ状態 | `pending`、`processing`、`completed`、`failed` が DB の列にある |
 | worker 停止: processing の回収 | `recover_stalled_work`(3-2) |
 
-- **残る穴:** worker が AI(Jev、LLM)を呼んだあと、commit の前に止まると、同じ AI の呼び出しが繰り返される。`process_capture_job` は、状態の更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**(`session_scope` 1 回)で行う。止まると、すべて rollback され、Capture は `pending` に戻り、`recover_stalled_work` が拾い直す。結果は同じだが、AI の費用が二重にかかる。(2026-12-21 訂正: 以前は、AI の呼び出しが、DB のトランザクションの外にあると書いたが、実際は、中にある。[41](./41-guide-db-connection-for-pooler.md) の 3-6)
+- **残る穴:** worker が AI(Jev、LLM)を呼んだあと、commit の前に止まると、同じ AI の呼び出しが繰り返される。`process_capture_job` は、状態の更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**(`session_scope` 1 回)で行う。止まると、すべて rollback され、Capture は `pending` に戻り、`recover_stalled_work` が拾い直す。結果は同じだが、AI の費用が二重にかかる。(2026-12-21 訂正: 以前は、AI の呼び出しが、DB のトランザクションの外にあると書いたが、実際は、中にある。[42](./42-guide-short-capture-transactions.md))
 - **判断: 許容する。** 試行回数に上限があるので、二重の費用は、その上限までに収まる。AI 使用量の記録(3-5)で、二重の呼び出しも見える(`processing_generation` を記録する)。
 - **未確認:** 重複した job が来ても結果が変わらないことを、テストで確かめているか。無ければ足す。
 
@@ -109,7 +109,7 @@
 | Prepared Statements の制限 | `statement_cache_size=0`(asyncpg)。SQLAlchemy の dialect の cache も確認する |
 | セッション状態への依存 | 今のコードは、トランザクションをまたぐ状態を使っていない(advisory lock、`SET`、`LISTEN`/`NOTIFY` が無いことを確認した)。`FOR UPDATE SKIP LOCKED` は、トランザクションの中で完結するので問題ない |
 | 接続単位で保持する設定 | RLS の `app.user_id` は、`set_config(…, true)` で、トランザクションの中だけ有効にする |
-| トランザクション外の DB 操作 | api と worker の両方で、接続方式とトランザクション境界を確認する。今は、AI の呼び出しが、トランザクションの中にある(`process_capture_job`、`generate_digest_report_job`)。Pooler では、トランザクションの間、サーバー側の接続を握る。短くする案は [41](./41-guide-db-connection-for-pooler.md) の 3-6 |
+| トランザクション外の DB 操作 | api と worker の両方で、接続方式とトランザクション境界を確認する。今は、AI の呼び出しが、トランザクションの中にある(`process_capture_job`、`generate_digest_report_job`)。Pooler では、トランザクションの間、サーバー側の接続を握る。短くする案は [42](./42-guide-short-capture-transactions.md) |
 | migration | Pooler を通さず、直接の接続かセッションモードで流す |
 | プール | 小さいプール(1 プロセス最大 5 接続、`pool_pre_ping`)。2026-12-22 の変更で、セッションモード |
 

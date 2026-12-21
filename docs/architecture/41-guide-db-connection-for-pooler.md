@@ -223,77 +223,17 @@ MISURA_TEST_POOLER_DATABASE_URL="postgresql+asyncpg://postgres.pooler-dev:postgr
 - 38 の 4-2 に、結果(ローカルのプーラーで確かめたこと、確かめられなかったこと)を記録する。
 - ユーザー名の形式と、`config.toml` の設定を、この文書に反映する。
 
-### 3-6. トランザクション境界の見直し(コードを読んで見つけた問題。別の PR にする)
+### 3-6. トランザクション境界の見直し(別の PR にする。専用のガイドに移した)
 
-#### 現状
+コードを読んで、次の問題を見つけた。**内容は、[42](./42-guide-short-capture-transactions.md) に移した**(背景、技術の説明、設計、テスト、実験の記録)。
 
-`process_capture_job` は、`session_scope()` を **1 回**開き、その中で `service.process_capture(...)` を呼ぶ。`process_capture` の中では、次の処理が、**1 つのトランザクション**で行われる(`commit` は、`session_scope` の最後の 1 回だけ。リポジトリは `flush` のみ)。
+- **問題 1:** AI の呼び出しの間、DB の接続と行ロックを握り続ける。
+- **問題 2:** `processing` が commit されず、他から見えないので、`recover_stalled_work` が効かない。Redis が空になると、Capture が `pending` のまま、誰にも拾われない。
+- **直し方(要点):** トランザクションを、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。
 
-```
-begin(自動)
-  SELECT  capture                                  ← 接続を借りる
-  UPDATE  status: pending → processing             ← 行ロックを取る
-  Jev で分類(外部 API、数秒)                       ← 接続とロックを握ったまま
-  LLM で確認質問(外部 API、数秒。route によって)
-  embedding(外部 API)
-  UPDATE  complete_capture_classification
-commit                                             ← ここで初めて、他から見える
-```
+別の PR にする理由は、(1) 振る舞い(再試行、復旧)を変える、(2) 設定の変更と、構造の変更を分けると、不具合の原因が分かりやすい、(3) RLS(2c)の前に入れておくと、ロールの分離を、整った境界の上でできる、の 3 つ。
 
-`generate_digest_report_job` も、同じ形(`generate_report` の中で、要約の LLM を呼ぶ)。
-
-**実際に動かして確かめた**(8 節の E4 と E5): 本物の `process_capture` を、ローカルの DB で動かし、分類の最中に、別の接続から状態を読んだ。結果は、`pending`(`processing` に見えない)。worker の接続は、`idle in transaction` で、直前の文は `UPDATE app.captures SET status=…`(行ロックを握っている)。
-
-#### 問題 1: AI の待ちの間、接続と行ロックを握り続ける
-
-AI の待ち時間の間、サーバーの接続と、行ロックを握り続ける。1 つの job で、数秒から、AI のタイムアウトまで(LLM は、既定で 30 秒)。worker の同時実行が増えると、アプリ側のプール(最大 5 本)を、AI の待ちで使い切り、api の問い合わせまで待たされる。**session モードでは、接続の数が少ないので、transaction モードより、影響が大きい。**
-
-#### 問題 2: `recover_stalled_work` が、効かない(重要)
-
-- `recover_stalled_work` は、`processing` のまま止まった行を拾う。**`pending` には触れない**(`recover_stalled_captures` の docstring と条件で確認した)。
-- ところが、`processing` への更新は、完了と同じトランザクションの中にあり、commit されるまで、**他から見えない**。worker が途中で落ちると、rollback されて、行は `pending` に戻る。**`processing` のまま残ることは、無い。**
-- arq の job が Redis に残っていれば、worker が落ちても、arq が、同じ job を再実行する(arq のソースで確認した: job は、完了するまでキューに残り、実行中の印(`in_progress` のキー)は、時間で消える。印が消えれば、別の worker が拾い、`job_try` が増える)。しかし、**Redis が空になる(Free の再起動など)と、job は失われ、Capture は `pending`、outbox は `published` のまま、誰も拾わない。**
-
-つまり、38、39、40 に書いた「Redis が空になっても、10 分後に拾い直される」は、今の実装では、成り立たない(3 つの文書に、訂正を入れた)。空の Redis の試験は、現状では、失敗する見込み。
-
-#### 方針の案
-
-トランザクションを、**3 つに分ける。** AI の呼び出しの間は、接続を持たない。
-
-```
-tx1: claim     pending → processing(commit)         ← ここで processing が見える
-(外部 API: 接続なし、ロックなし)
-tx2: complete  結果を書き込み、completed(commit)
-失敗したとき:
-tx3: 非最終: processing → pending(同じ世代)       ← arq の再試行が、また claim できる
-     最終  : processing → failed
-```
-
-**注意する点:**
-
-- **再試行との整合:** 今は、失敗すると rollback で `pending` に戻るので、arq の再試行が、また `pending → processing` を取れる。分けると、失敗後も `processing` のままなので、**再試行の前に、`pending` に戻す**必要がある(tx3)。戻さないと、再試行が、何もせず終わる。
-- **worker が、AI の途中で落ちたとき:** `processing` が残る。`recover_stalled_work` が、10 分後に、世代を上げて、`pending` に戻し、outbox を足す。**これが、本来の設計。** 空の Redis の試験も、通るようになる。
-- **重複 job との整合:** 行ロックは、tx1 の間だけ。tx1 のあとは、`status = processing` が、重複を止める(別の job の `pending → processing` が、0 行になる)。
-- **世代の守りは、変わらない。** 完了の書き込みは、世代を条件に持つ。
-- **`updated_at`:** tx1 で、`now()` にする。`recover` は、これを見る。
-- **サービスの API が変わる:** `process_capture` を、`claim`、`analyze`(AI。DB に触れない)、`complete` に分けるか、job の側で 3 つのセッションを使う。**サービスは、トランザクションを持たず、commit は、呼び出し側(`session_scope`)が行う**、という今の約束(`DigestService` の docstring)は、保つ。
-
-**テストの案(私が書く。DB が要る):**
-
-| テスト | 確かめること |
-| --- | --- |
-| `test_a_capture_is_visible_as_processing_while_the_classifier_runs` | 分類器の中で、別のセッションから、状態が `processing` に見える |
-| `test_a_worker_that_dies_during_the_ai_call_leaves_the_capture_processing` | AI の呼び出しで落ちると(commit の前)、`processing` が残る |
-| `test_recover_stalled_work_requeues_a_capture_left_processing_by_a_dead_worker` | そのあと、`recover` が、世代を上げて `pending` に戻し、outbox を足す |
-| `test_a_retry_after_a_failed_attempt_can_claim_the_capture_again` | 非最終の失敗のあと、状態が `pending` に戻り、再試行が進む |
-| `test_the_last_failed_attempt_marks_the_capture_failed` | 最終の失敗で、`failed` |
-| `test_no_database_connection_is_held_while_the_ai_call_runs` | AI の呼び出しの間、接続を借りていない(プールの借用数で確認) |
-
-**PR の分け方(推奨):** 3-2 から 3-5 を、1 つ目の PR(`feat/db-connection-for-pooler`)。3-6 は、**別の PR**(`refactor/short-capture-transactions` など)。理由は、(1) 3-6 は、振る舞い(再試行、復旧)を変える、(2) 設定の変更と、構造の変更を分けると、不具合の原因が分かりやすい、(3) 3-6 は、RLS(2c)の前に入れておくと、ロールの分離を、整った境界の上でできる。
-
-**digest の job** は、同じ形に直す(`generate_report` を claim、要約、完了に分ける)。件数が少なく、優先度は、capture の次。
-
-**api の側(確認した):** `get_session` は、リクエスト全体で 1 トランザクション。検索の `_rank_semantic` と `_rank_hybrid` は、先に `list_search_documents`(SQL)を実行し、そのあとで、検索語の embedding を作る(外部 API)。**そのため、embedding の呼び出しの間、接続を握っている。** 待ち時間は、数百 ms の見込みで、worker の AI(数秒)より短い。この PR では、直さない。先に embedding を作ってから、SQL を実行する順にすれば、握る時間を、なくせる(別の改善)。
+**訂正(2026-12-22):** この節は、digest の job を「capture と同じ形」と書いていた。コードを読み直すと、digest は、状態が `pending`、`ready`、`failed` だけで、復旧(`requeue_stalled_reports`)は、今のままで動く。当てはまるのは、問題 1 だけ。詳しくは、42 の 3-7。
 
 ### 3-7. 作業の順序
 
@@ -302,7 +242,7 @@ tx3: 非最終: processing → pending(同じ世代)       ← arq の再試行�
 3. 統合テスト(3-3)を、私が書く → ローカルのプーラーで流す。`pool_pre_ping` を外して失敗することも見る
 4. 文書(3-4、3-5)
 5. commit、PR。完了の条件(4)を確認
-6. そのあと、3-6 を、別のブランチで
+6. そのあと、3-6(42)を、別のブランチで
 
 ## 4. 完了の条件(この PR)
 
@@ -377,28 +317,9 @@ E1 から E5 は、**transaction モード**で行った(2026-12-21)。E6 と E7
 - `set app.leak = 'x'`(セッション単位): 以後の 6 回のトランザクションの、すべてで `'x'` が見えた。**漏れる。**(同じサーバーの接続が、再利用されたため。2 つのトランザクションで、`pg_backend_pid` は同じだった。)
 - RLS の設計(2c)は、`set_config(…, true)`(または `SET LOCAL`)だけを使う。
 
-### E4. 外部の待ちの間、接続を握ると、どうなるか
+### E4 と E5(トランザクションの長さの実験)
 
-50 個の job が、それぞれ 2 秒の外部の待ちを含む(プーラーの `default_pool_size` は 20)。
-
-| | 全体の時間 | 失敗 |
-| --- | --- | --- |
-| 待ちを、トランザクションの中に置く(今の形) | 6.8 秒 | 0 |
-| 待ちを、トランザクションの外に置く(3-6 の案) | 3.5 秒 | 0 |
-
-待ちの間も、サーバーの接続を握るので、20 件ずつの波になる(3 波 x 2 秒)。外に出せば、接続は、待ちの間、他の job が使える。
-
-### E5. 本物の `process_capture` を動かす
-
-テスト用のユーザーと Capture を作り、分類器を、別の接続から状態を読む版に差し替えて、`session_scope` の中で `process_capture` を呼んだ。
-
-| 確認 | 結果 |
-| --- | --- |
-| 分類の最中に、別の接続から見える状態 | `pending`(`processing` ではない) |
-| 分類の最中の、worker の接続の状態 | `idle in transaction`(直前の文は `UPDATE app.captures SET status=…`) |
-| commit の後 | `completed` |
-
-**3-6 の問題 1 と問題 2 を、実際の動作で確認した。**
+42 の 9 節に移した。E4: 待ちをトランザクションの外に置くと、50 個の job が 6.8 秒から 3.5 秒になった。E5: 本物の `process_capture` で、分類の最中に、別の接続から見える状態は `pending` だった。
 
 ### E6. prepared statement のキャッシュを切ると、どれだけ遅くなるか(2026-12-22)
 
