@@ -8,6 +8,8 @@ services:
       MISURA_SUPABASE_URL: ${MISURA_SUPABASE_URL:-https://example.supabase.co}
       MISURA_SUPABASE_JWT_AUDIENCE: ${MISURA_SUPABASE_JWT_AUDIENCE:-authenticated}
       MISURA_CORS_ORIGINS: http://localhost:3000
+      # 起動時に engine を作るので、URL が要る。既定は、ローカルの Supabase の DB(公開の既定の資格情報)
+      MISURA_DATABASE_URL: ${MISURA_DATABASE_URL:-postgresql+asyncpg://postgres:postgres@host.docker.internal:54322/postgres}
     ports: ["8000:8000"]
   web:
     build:
