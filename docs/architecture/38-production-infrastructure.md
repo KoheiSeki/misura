@@ -88,21 +88,21 @@ api、worker、Supabase の DB、Redis を、**同じリージョン**(または
 ### 4-2. DB の接続
 
 - アプリは、`asyncpg` で、`pool_size=2`、`max_overflow=3`(1 プロセスあたり、最大 5 接続)。api と worker が別々に持つ。**インスタンス数 x 5 接続**が、Supabase の接続の上限に収まる必要がある。
-- Supabase の接続プーラー(トランザクションモード)は、prepared statement に対応しない。`asyncpg` では、`statement_cache_size=0` が要る([Supabase の説明](https://supabase.com/docs/guides/troubleshooting/disabling-prepared-statements-qL8lEL))。直接の接続か、セッションモードなら、要らない。今の `db/engine.py` は、この設定を持っていない。**どの接続にするかは、本番の project で試して決める**。プーラーを使うか、直接の接続を使うかは、デプロイ前に、実際の本番の project で試して決める。合わないときの対処(接続の設定、セッションモード)も、そのとき決める。
+- Supabase の接続プーラーには、セッションモードとトランザクションモードがある。トランザクションモードは、prepared statement に対応しない(`asyncpg` では `statement_cache_size=0` が要る。[Supabase の説明](https://supabase.com/docs/guides/troubleshooting/disabling-prepared-statements-qL8lEL))。直接の接続と、セッションモードは、対応する。
 - アプリの DB のロールは `misura_runtime`(必要な表の権限だけ。RLS は使わず、`user_id` を条件に入れる)。本番にも同じロールを作る(`roles.sql`)。**Preview 環境は、本番の DB に接続しない**([09](./09-operations.md))。
 
-**決定(2026-12-20、本人): DB 側のプロキシ(Supabase のプーラー、トランザクションモード)で、接続のプールを管理する。** 理由: アプリ側のプールは、プロセスごとなので、全体の接続数を 1 か所で制御できない。今後、インスタンスを増やす(api と worker の台数、preview)ときに、合計が `プロセス数 x 5` で増え、DB の上限に近づく。プロキシは、全プロセスの接続を束ね、トランザクションの間だけ DB 接続を借りる。
+**決定(2026-12-22、本人): Supabase のプーラーの、セッションモードを使う。アプリ側に、小さなプールを持つ。** 2026-12-20 に、トランザクションモードを決めていたが、変更した。
 
-検討したもの: アプリ側で管理する案(今の `db/engine.py` のまま。セッションモードか直接の接続)。小さい規模では足りるが、接続の管理が分散する。あとで移るのは設定の変更で済むので、今は、拡張性を優先する。
+- **変更の理由:** DB に接続するのは、api と worker だけで、どちらも Render 上の常駐プロセス。接続を多重化する必要は、小さい(Vercel の Next.js は DB に接続しない)。一方、トランザクションモードは、prepared statement を使えず、キャッシュを切ると、問い合わせごとに、ネットワークの往復が約 2 回増える。ローカルで測った(往復 10 ms で、3 問い合わせ 1 組が、65 ms から 142 ms。[41](./41-guide-db-connection-for-pooler.md) の 8 節の E6)。セッションモードのプーラーは、直接の接続とほぼ同じ速さだった(往復 10 ms で 67 ms)。
+- **接続の数の管理:** セッションモードは、クライアントの接続 1 本につき、サーバーの接続を 1 本専有する。接続の数は、**プロセス数 x(`pool_size` + `max_overflow`)**。api と worker で最大 10 本。Supabase のプーラーの接続の数(既定 15 の見込み。**未確認**)に収める。プロセスを増やすときは、この式で確かめる。
+- **IPv4:** セッションモードのプーラーは、IPv4 で届く。直接の接続(IPv6 のみ)を、使わなくて済む。
+- **コードの変更(着手の順序の 2b):** `db/engine.py` に `engine_options()` を作る。`pool_size=2`、`max_overflow=3` はそのまま。**`pool_pre_ping=True` を足す**(プーラーや DB の再起動、idle の切断で、プールの接続が死んでいても、次の問い合わせが失敗しない。ローカルで、`pg_terminate_backend` で接続を落として、確かめた)。prepared statement のキャッシュは、既定のまま(切らない)。
+- **migration の適用と `pg_dump`:** 直接の接続か、セッションモードで行う。
+- **トランザクションモードに戻す条件:** 接続の数が足りなくなったとき(プロセスの数が増えたとき)。そのときは、`statement_cache_size=0` などの設定と、`NullPool` が要る。設定は、ガイド 41 の 2-5 と、実験(E1)に記録してある。
+- **RLS との関係:** `set_config('app.user_id', …, true)`(トランザクションの中だけ有効)は、どちらのモードでも漏れない。セッション単位の `SET` は、プールの接続に残るので使わない。
+- **ローカルの検証:** ローカルの Supabase に、セッションモードのプーラー(ポート 54329)を立て、統合テストで確かめた(同時 60 個のセッションを 3 回、接続の数が上限内、死んだ接続の置き換え)。本番のプーラー(ホスト、ユーザー名の `ref`)は、デプロイの時期に確かめる。
 
-この決定に伴う変更(コードの PR。着手の順序の 2b):
-
-- `asyncpg` の `statement_cache_size=0`(prepared statement を使わない)。SQLAlchemy の asyncpg の方言にも、prepared statement のキャッシュの設定がある。**両方を止める必要があるかを、実装のときに、SQLAlchemy と asyncpg の文書で確かめる**
-- アプリ側のプールを外す(`NullPool`)か、小さくする。二重のプールを避けるため。接続の確立が、リクエストごとになる。同じリージョンなら、費用は小さい見込み(未測定)
-- 接続先は、プーラーのトランザクションモードの URL(ポートは、Supabase の画面で確かめる)
-- **migration の適用(Supabase CLI)は、プーラーを通さず、直接の接続か、セッションモードで行う**。DDL をトランザクションモードで流さない
-- 今のコードは、トランザクションをまたぐ状態を使っていない(advisory lock、`SET`、`LISTEN`/`NOTIFY` が無いことを確認した)。`FOR UPDATE SKIP LOCKED`(outbox の repository)は、トランザクションの中で完結するので、問題ない
-- ローカルの統合テストは、プーラーを通らない。トランザクションモードで動くことは、デプロイ先で確かめる。ローカルの Supabase にプーラーがあるなら、それを通すテストも検討する(要確認)
+検討したもの: トランザクションモード(2026-12-20 の決定)。接続を最も強く束ねられるが、上のとおり、prepared statement を使えない。接続の管理を 1 か所にしたい、という理由は、今の規模(常駐の 2 プロセス)では、効果が小さい。
 
 ### 4-3. Redis
 
@@ -117,6 +117,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 - **Free:** データはメモリだけ。25 MB、接続は 50 まで、workspace に 1 つ。再起動や停止で消える。Render が、いつでも再起動しうる。
 - **有料:** ディスクへの永続化が既定で有効(1 秒ごと)。価格は、月 10 ドルほど(二次情報。Render の価格表で確認する)。
 - **この設計は、Redis が空になっても、復旧する。** outbox は DB にあり、`recover_stalled_work` が、10 分(`STALLED_AFTER`)動かない `pending` と `processing` を、5 分ごとの実行で拾い直す。つまり、最悪で、**10 分から 15 分の遅れ**で、Capture の処理が再開する。Redis のデータは、再構築できる。
+- **訂正(2026-12-21): この復旧は、今の実装では、成り立たない場合がある。** `recover_stalled_work` が拾うのは、`processing` のまま止まった行**だけ**(`pending` には触れない)。ところが `process_capture_job` は、`pending` から `processing` への更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**で行い、commit は最後の 1 回。`processing` は、他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま、outbox は `published` で残り、誰も拾わない。修正は、トランザクションを分けること([41](./41-guide-db-connection-for-pooler.md) の 3-6)。修正するまで、下の「空になったときの復旧の試験」は、失敗する見込み。
 
 **決定(2026-12-20、本人): Free で始める。** 「無料の範囲で始める」方針に合わせる。空にする試験(下)で、復旧を確かめる。次のいずれかになったら、有料に切り替える: (1) 再起動が頻繁で、処理の遅れが目立つ。(2) 25 MB か 50 接続の上限に当たる。(3) 遅れを数秒にしたい(永続化)。Free から有料への変更で、データは消えるが、キューだけなので問題ない。
 
@@ -175,6 +176,19 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 ### 4-7. 秘密情報
 
 `sync: false` で、Render の画面から設定する。リポジトリに、値を入れない。api と worker で、同じ値の設定(DB、Redis、AI のキー)が重なるので、Render の environment group で共有するか、2 か所に設定するかを決める。
+
+**DB のパスワード(提案。2026-12-22):** Supabase Vault には、置かない。Vault は、DB の中に、暗号化して秘密情報を保存する拡張機能で、DB の関数や Edge Functions が、外部の API を呼ぶためのキーを置く場所。アプリが DB に接続するためのパスワードを置くと、「読むために、DB に接続する」という堂々巡りになる。
+
+| 用途 | 置き場所 |
+| --- | --- |
+| api と worker(本番) | Render の環境変数(`sync: false`)。上の決定のとおり |
+| `pg_dump` のバックアップ(4-9) | GitHub Actions の secrets |
+| ローカル | `apps/api/.env.local`(git の管理外) |
+| web(Vercel) | DB のパスワードは不要。web は DB に接続しない |
+
+- **管理者のロールを、アプリに使わない。** `postgres` ユーザーのパスワードは、アプリの環境変数に入れない。アプリは、権限を絞ったロール(`misura_runtime_user`)で接続する
+- **RLS を入れたら(4-10)、api と worker で、ロールとパスワードを分ける。** worker のロール(`misura_worker`、RLS を迂回する)のパスワードは、api に渡さない。api の環境変数が漏れても、RLS を迂回できないようにする
+- プーラーを通すときの URL は、ユーザー名に `[ロール].[ref]` を含む。パスワードを変えたら、Render の環境変数、GitHub Actions の secrets、ローカルの `.env.local` を、すべて更新する(漏れたときの手順にも、この 3 か所を書く)
 
 ### 4-8. ドメイン、DNS、前段
 
@@ -240,7 +254,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 別のレビューを受け、**構成は変えず、運用の信頼性を足す**ことにした。指摘、照合、検討は [39](./39-second-opinion-review.md)。決めたことだけ、ここに残す。
 
-- **RLS を入れる。** api は RLS が効くロール(`misura_runtime`)、worker は RLS を迂回するロール(新しく `misura_worker`)。api は、トランザクションの先頭で `set_config('app.user_id', …, true)` を呼ぶ。設定が無ければ、行は見えない。アプリの `user_id` の条件と、分離のテストも残す。新しい表は、最初から RLS 付きで作る。Supabase のプーラーでのロールの接続は、試して確かめる。
+- **RLS を入れる。** api は RLS が効くロール(`misura_runtime`)、worker は RLS を迂回するロール(新しく `misura_worker`)。api は、トランザクションの先頭で `set_config('app.user_id', …, true)` を呼ぶ。設定が無ければ、行は見えない。アプリの `user_id` の条件と、分離のテストも残す。新しい表は、最初から RLS 付きで作る。Supabase のプーラーでのロールの接続は、ローカルで確認した(本番は、デプロイの時期に確かめる)。
 - **RPO は 24 時間、RTO は 8 時間。無料の範囲で対応する。** Supabase の Free には自動のバックアップが無いので、GitHub Actions の定時実行で毎日 `pg_dump` し、暗号化して Cloudflare R2 に置く。招待の前に、復旧の演習を 1 回する。Free の project が、無操作で止まる(pause)ことに注意する。
 - **運用の見える化。** `/health/pipeline`(outbox の最古の `pending` の経過時間と、長く `processing` の Capture の数。異常なら 5xx)を作る。Sentry の uptime monitor で見て、Sentry の cron monitor に、worker の定期実行が check-in する。どちらも無料の枠(各 1 つ)に収まる。
 - **AI 使用量を、今記録する。** `app.ai_usage_events`(39 の 5-4)。profile に、usage として表示する。記録と表示は、別の PR。
@@ -264,7 +278,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 **デプロイの時期(2026-12-21、本人): デプロイは、当面、見送る。** 目的が学習で、費用を極力抑えたいため。ローカル(Docker の DB と Redis)で開発を続け、LLM、AI エージェント、LangGraph の学習に進む。デプロイは、卒業判定とポートフォリオの提出の時期に合わせて行う。**この文書の決定(構成、ツール、リージョン、ロールの分離、バックアップなど)は、有効なまま。実施だけを後ろにずらす。**
 
-- **今、進める作業:** 下の表の、デプロイを前提にしないコード(2、2b、2c、3、3b、4、4b、5、5b、5c)。ホスティングに関係なく、設計と実装の学習になり、あとのデプロイでの手戻りも減る。
+- **今、進める作業:** 下の表の、デプロイを前提にしないコード(2、2b、2b2、2c、3、3b、4、4b、5、5b、5c)。ホスティングに関係なく、設計と実装の学習になり、あとのデプロイでの手戻りも減る。
 - **後ろにずらす作業:** 6(`render.yaml`)、7、7b、8、9、9b、10、11(アカウントと画面での設定、デプロイ、測定、バックアップの演習)。
 - **デプロイするときの費用の最小化(案):** (a) 提出や面談の期間だけ、有料のインスタンスを動かし、普段は一時停止する(課金は動いた時間に比例する見込み。未確認)。(b) 常時動かすなら、Starter を 1 台に api と worker を同居させる(月 7 ドル。メモリは、測るまで分からない)。(c) デモのときだけ、ローカルの api を Cloudflare Tunnel(無料)で公開する。ほかは、すべて無料の範囲(Vercel の Hobby、Supabase の Free、Render の Key Value の Free、R2、GitHub Actions)。
 - **学習の費用:** ホスティングより、LLM の API が大きくなる。Jev と OpenAI の月の上限を、先に設定する。
@@ -276,8 +290,9 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 0 | この文書(運用の手順と、インフラの検討) | docs の PR | `docs/stored-terms-runbook-and-infrastructure` | なし |
 | 1 | **インフラ構成とツールを、まとめて決める**: 利用の規模(4-0)、リージョン、Redis、DB の接続方式、監視の道具、rate limit と費用の上限、構成図(4-1 から 4-9) | 決定。結果と構成図を 38 に書く(docs の PR) | `docs/infrastructure-decisions` | 0。Supabase の production project を作り、プーラーで `asyncpg` が動くかを試す。Render と Vercel のログ機能を確かめる |
 | 2 | `/health/live` と `/health/ready` | コード | `feat/health-endpoints` | なし(1 と並行できる) |
-| 2b | プーラー(トランザクションモード)に対応する DB 接続(`statement_cache_size=0`、`NullPool` など) | コード | `feat/db-connection-for-pooler` | 1。接続先の URL は、Supabase の project ができてから |
-| 2c | RLS(ロールの分離、`set_config`、ポリシー、分離のテスト)(4-10) | コード | `feat/rls` | 2b。プーラーでのロールの接続の確認 |
+| 2b | プーラー(セッションモード)に対応する DB 接続(`engine_options()`、`pool_pre_ping`)。ローカルのプーラーの設定。api と worker の起動時に engine を作り、終了時に閉じる | コード | `feat/db-connection-for-pooler` | 1。ローカルのプーラーで確認済み(2026-12-22)。本番の URL は、デプロイの時期に |
+| 2b2 | **トランザクション境界の見直し**: capture と digest の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([41](./41-guide-db-connection-for-pooler.md) の 3-6) | コード | `refactor/short-capture-transactions` | 2b。RED のテストは 41 の 3-6 の表 |
+| 2c | RLS(ロールの分離、`set_config`、ポリシー、分離のテスト)(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
 | 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`)(4-10) | コード | `feat/correlation-id` | 3 |
 | 4 | 利用者ごとの rate limit(1 分あたり。ライブラリ + Redis)。あわせて、画面で、Vercel Firewall の rate limit と、OpenAI の hard limit と spend alert を設定する(4-9) | コード + 画面 | `feat/rate-limit-and-ai-cost-cap` | なし。Redis(1)。**公開の前に要る** |
@@ -319,7 +334,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 - 独自のドメインの名前と取得先(4-8。当面は取らない。公開か、Cloudflare の WAF を使うときに決める)
 - Jev の費用の上限の機能と、課金の単位(4-9)
 - rate limit のライブラリの最終の選択(4-9。`slowapi` か `limits`)
-- RLS で、api と worker を別のロールにする接続の確認(4-10。プーラーでの接続の例が、公式の文書に見つからない)
+- RLS で、api と worker を別のロールにする接続の、本番のプーラーでの確認(4-10。ローカルの Supavisor では、確認済み。[41](./41-guide-db-connection-for-pooler.md) の 8 節)
 - Free の Supabase の、DB の大きさ(500 MB)と、無操作での停止の影響(4-10)
 - rate limit の具体的な数字(4-9。普通に使ったときの回数を見て決める。最大の費用の式で確かめる)
 - 既存の記録の語を作り直す手段(本番に、すでに記録があるときだけ。最初の本番は、新規なので不要)

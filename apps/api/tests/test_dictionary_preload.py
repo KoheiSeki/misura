@@ -22,6 +22,8 @@ async def _run_startup(monkeypatch: pytest.MonkeyPatch, backend: str) -> list[st
     monkeypatch.setattr(main_module, "get_settings", lambda: settings)
     monkeypatch.setattr(main_module, "tokenize_sudachi", lambda text: calls.append(text) or [])
     monkeypatch.setattr(main_module, "dispose_engine", no_dispose)
+    # 起動で engine を作るようになっても、この試験は、DB の設定を要らないようにする
+    monkeypatch.setattr(main_module, "get_engine", lambda: None, raising=False)
 
     async with main_module.lifespan(FastAPI()):
         return list(calls)
