@@ -1,4 +1,4 @@
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from arq import cron
 from arq.connections import RedisSettings
@@ -6,6 +6,7 @@ from arq.cron import CronJob
 from arq.worker import Function, func
 
 from misura.core.config import get_settings
+from misura.db.engine import dispose_engine, get_engine
 from misura.jobs.generate_digest_report_job import generate_digest_report_job
 from misura.jobs.names import (
     GENERATE_DIGEST_REPORT_JOB_NAME,
@@ -25,7 +26,35 @@ from misura.modules.digests.constants import (
 )
 
 
+async def startup(_ctx: dict[str, Any]) -> None:
+    """worker の起動時に、DB の engine を作る。
+
+    作るだけで、DB には接続しない。`MISURA_DATABASE_URL` の誤りを、最初の job ではなく、起動時に
+    見つけるため。DB やプーラーが一時的に落ちていても起動できる(生死は `pool_pre_ping` が見る)。
+    engine は、モジュールのグローバルに持つので、`ctx` は使わない。
+
+    Args:
+        _ctx: arq が渡す、worker 共有の辞書。使わない。
+
+    Raises:
+        RuntimeError: `MISURA_DATABASE_URL` が空のとき。arq は、worker を起動しない。
+    """
+    get_engine()
+
+
+async def shutdown(_ctx: dict[str, Any]) -> None:
+    """worker の終了時に、DB の engine を閉じ、プールの接続を解放する。
+
+    Args:
+        _ctx: arq が渡す、worker 共有の辞書。使わない。
+    """
+    await dispose_engine()
+
+
 class WorkerSettings:
+    on_startup = startup
+    on_shutdown = shutdown
+
     functions: ClassVar[list[Function]] = [
         func(
             process_capture_job,
