@@ -230,16 +230,18 @@ async def test_job_marks_the_capture_failed_in_a_separate_transaction_on_the_fin
 
 
 @pytest.mark.asyncio
-async def test_job_schedules_a_retry_without_a_release_when_the_claim_fails(
+async def test_job_releases_unconditionally_when_the_claim_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # claim が失敗した transaction は rollback され、行は pending のまま。戻す必要は無い
+    # claim が失敗した transaction は rollback され、行は pending のまま。release は CAS なので、
+    # 何も更新しない。claim が commit 済みで、応答だけ失われた場合は、行を pending に戻せる。
+    # claim の成否を job で判定せず、常に release する
     harness = _Harness(monkeypatch, claim_error=RuntimeError("database is down"))
 
     with pytest.raises(Retry):
         await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
 
-    assert harness.events == ["claim"]
+    assert harness.events == ["claim", "release"]
     assert harness.scopes[0].rolled_back is True
 
 

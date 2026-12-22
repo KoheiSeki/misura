@@ -2,16 +2,19 @@ from typing import Any
 from uuid import UUID
 
 from arq import Retry
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from misura.ai.embedding import TextEmbedder
 from misura.ai.factory import (
     build_capture_classifier,
     build_clarification_generator,
     build_text_embedder,
 )
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_job_failure
+from misura.jobs.job_logging import log_job_failure, log_release_failure
 from misura.jobs.names import PROCESS_CAPTURE_JOB_NAME
 from misura.jobs.retry import retry_delay
+from misura.modules.captures.analysis import CaptureAnalyzer
 from misura.modules.captures.constants import (
     CAPTURE_PROCESSING_MAX_ATTEMPTS,
 )
@@ -20,14 +23,40 @@ from misura.modules.captures.service import CaptureService
 from misura.modules.profiles.repository import ProfileRepository
 
 
+def _service(session: AsyncSession, embedder: TextEmbedder) -> CaptureService:
+    """job の transaction ごとに、同じ構成の CaptureService を作る。
+
+    Args:
+        session: その transaction の session。
+        embedder: 検索のための部品。job の処理では使わないが、コンストラクタが要求する。
+
+    Returns:
+        session に結び付いた CaptureService。
+    """
+    return CaptureService(
+        session=session,
+        repository=CaptureRepository(session=session),
+        embedder=embedder,
+        profiles=ProfileRepository(session=session),
+    )
+
+
 async def process_capture_job(
     ctx: dict[str, Any], capture_id: UUID, processing_generation: int
 ) -> None:
     """Capture の AI 処理を 1 回実行し、失敗したら指数バックオフで再試行させる。
 
-    最終試行でも失敗したときは、Capture を failed にしてから例外を再送出する。
-    failed への更新は、失敗した処理のセッションとは別のセッションで行う。
-    元のセッションは例外で rollback されており、そのままでは書き込めないため。
+    処理は、claim(processing にして commit)、AI の解析(DB の接続を持たない)、
+    complete(結果を保存して commit)の順に進める。claim と complete は別の transaction
+    で、AI を待つ間は、接続も行ロックも持たない。claim できなかった job(世代違い、完了済み、
+    別の job が処理中)と、complete で世代が合わなかった job は、何もせずに戻る。
+
+    失敗したときは、別の session で後始末をする。最終試行なら、Capture を failed にして、
+    例外を再送出する。それ以外なら、Capture を同じ世代の pending に戻し(release)、
+    `Retry` を送出する。戻さないと、再試行の claim が、processing の行に負けて何もしない。
+    release は、claim の成否を問わず、常に呼ぶ。条件付きの更新なので、行が pending の
+    ままなら何も変わらない。release が失敗しても、`Retry` を隠さず、記録だけ残す。行は
+    processing のまま残り、`recover_stalled_work` が拾う。
 
     Args:
         ctx: arq のジョブコンテキスト。job_try から現在の試行回数を読む。
@@ -44,45 +73,56 @@ async def process_capture_job(
     if attempt > CAPTURE_PROCESSING_MAX_ATTEMPTS:
         return
 
+    embedder = build_text_embedder()
     try:
         async with session_scope() as session:
-            service = CaptureService(
-                session=session,
-                repository=CaptureRepository(session=session),
-                classifier=build_capture_classifier(),
-                generator=build_clarification_generator(),
-                embedder=build_text_embedder(),
-                profiles=ProfileRepository(session=session),
+            claimed = await _service(session, embedder).claim_capture(
+                capture_id, processing_generation
             )
-            await service.process_capture(capture_id, processing_generation)
+        if claimed is None:
+            return
+
+        analyzer = CaptureAnalyzer(
+            classifier=build_capture_classifier(),
+            generator=build_clarification_generator(),
+            embedder=embedder,
+        )
+        analysis = await analyzer.analyze(claimed)
+
+        async with session_scope() as session:
+            await _service(session, embedder).complete_capture(claimed, analysis)
+
     except Exception as error:
         is_final_attempt = attempt >= CAPTURE_PROCESSING_MAX_ATTEMPTS
         delay = None if is_final_attempt else retry_delay(attempt)
+        context = {
+            "capture_id": str(capture_id),
+            "processing_generation": processing_generation,
+        }
 
         if is_final_attempt:
             async with session_scope() as session:
-                service = CaptureService(
-                    session=session,
-                    repository=CaptureRepository(session=session),
-                    classifier=build_capture_classifier(),
-                    generator=build_clarification_generator(),
-                    embedder=build_text_embedder(),
-                    profiles=ProfileRepository(session=session),
+                await _service(session, embedder).mark_processing_failed(
+                    capture_id, processing_generation
                 )
-                await service.mark_processing_failed(capture_id, processing_generation)
         log_job_failure(
             job_name=PROCESS_CAPTURE_JOB_NAME,
             error=error,
             attempt=attempt,
             max_attempts=CAPTURE_PROCESSING_MAX_ATTEMPTS,
-            context={
-                "capture_id": str(capture_id),
-                "processing_generation": processing_generation,
-                "retry_delay_seconds": delay,
-            },
+            context={**context, "retry_delay_seconds": delay},
         )
 
         if delay is not None:
+            try:
+                async with session_scope() as session:
+                    await _service(session, embedder).release_for_retry(
+                        capture_id, processing_generation
+                    )
+            except Exception as release_error:
+                log_release_failure(
+                    job_name=PROCESS_CAPTURE_JOB_NAME, error=release_error, context=context
+                )
             raise Retry(defer=delay) from error
 
         raise

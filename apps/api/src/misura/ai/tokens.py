@@ -58,7 +58,7 @@ def tokenize_sudachi(text: str) -> list[str]:
     重なりとして数えられるのを避けるため。数字と英字は、そのまま語になる(`Wi-Fi` は
     `wi-fi`)。
 
-    本番では、完了した Capture の本文を語に分けて保存するとき(`process_capture`)と、
+    本番では、完了した Capture の本文を語に分けて保存するとき(`complete_capture`)と、
     keyword 検索の設定が `stored_terms` のときの検索語を分けるときに使う。保存した語と
     検索語を、同じ分け方にそろえないと、語が一致しない。`scan` の検索は、これを使わず
     `tokenize_text` で分ける。評価(`misura.evals`)も、方式の比較に使う。

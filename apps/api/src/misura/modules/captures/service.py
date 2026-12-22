@@ -10,20 +10,13 @@ from uuid import UUID, uuid7
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.classification import (
-    CAPTURE_QUESTION_VERSION,
-    CaptureClassifier,
-    ClarificationGenerator,
-    normalize_clarification_text,
-)
-from misura.ai.embedding import Embedding, TextEmbedder
+from misura.ai.embedding import TextEmbedder
 from misura.ai.tokens import tokenize_sudachi
 from misura.core.timezone import utc_now
+from misura.modules.captures.analysis import CaptureAnalysis, CaptureProcessingInput
 from misura.modules.captures.constants import (
     CAPTURE_KEYWORD_BACKEND_SCAN,
     CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
-    CAPTURE_ROUTE_CLARIFY,
-    CAPTURE_ROUTE_REMINDER,
     CAPTURE_SEARCH_LIMIT,
     CAPTURE_SEARCH_MODE_HYBRID,
     CAPTURE_SEARCH_MODE_SEMANTIC,
@@ -49,10 +42,6 @@ from misura.modules.captures.errors import (
 )
 from misura.modules.captures.policies import (
     CAPTURE_ROUTE_POLICY_VERSION,
-    decide_capture_route,
-    normalize_classification,
-    normalize_urgency_score,
-    propose_capture_scenario,
 )
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.search import (
@@ -79,7 +68,6 @@ from misura.modules.profiles.repository import ProfileRepository
 _IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[\x20-\x7E]{8,128}$")
 _MAX_CAPTURE_LENGTH = 2_000
 
-
 # 失敗扱いにできる状態。processing は claim 済みの処理、pending は claim できないまま
 # 最後の試行を終えた処理(claim 自体の失敗)
 _FAILABLE = frozenset({CAPTURE_STATUS_PROCESSING, CAPTURE_STATUS_PENDING})
@@ -96,8 +84,6 @@ class CaptureService:
         self,
         session: AsyncSession,
         repository: CaptureRepository,
-        classifier: CaptureClassifier,
-        generator: ClarificationGenerator,
         embedder: TextEmbedder,
         profiles: ProfileRepository,
         *,
@@ -111,8 +97,6 @@ class CaptureService:
         Args:
             session: 冪等キー衝突時の rollback に使うセッション。
             repository: Capture の永続化。
-            classifier: Capture の分類。
-            generator: 確認質問の生成。
             embedder: 本文とクエリのベクトル化。
             profiles: ユーザーのタイムゾーンの取得。
             clock: 現在時刻の取得元。シナリオの期限を決める基準になる。
@@ -135,8 +119,6 @@ class CaptureService:
 
         self._session = session
         self._repository = repository
-        self._classifier = classifier
-        self._generator = generator
         self._embedder = embedder
         self._profiles = profiles
         self._clock = clock
@@ -203,6 +185,62 @@ class CaptureService:
             if result is not None:
                 return result
             raise
+
+    async def claim_capture(
+        self, capture_id: UUID, generation: int
+    ) -> CaptureProcessingInput | None:
+        """Capture の処理を引き受け、AI の解析に必要な入力を返す。
+
+        job の最初の transaction で呼ぶ。世代が違う場合と、完了済みか失敗済みの場合は、
+        何もせずに `None` を返す。pending から processing への更新(CAS)に成功した 1 回
+        だけが、入力を返す。ジョブの重複実行や再試行で、同じ Capture を二重に処理しない
+        ためで、CAS に負けたときは、入力を読まずに戻る。
+
+        呼び出し側は、この transaction を AI の呼び出しの前に commit する。processing が
+        他から見えるので、worker が落ちても、回復(`recover_stalled_work`)が拾える。
+
+        route は解析してからでないと分からないので、タイムゾーンは、route に関係なく
+        読む。embedding は、同じ本文のものが保存済みかだけを調べ、作り直しの要否を入力
+        に入れる。
+
+        Args:
+            capture_id: 処理する Capture。
+            generation: job が想定する処理の世代。
+
+        Returns:
+            解析の入力。処理を引き受けられなかったときは None。
+        """
+
+        capture = await self._repository.get_by_capture_id(capture_id)
+        if (
+            capture is None
+            or capture.processing_generation != generation
+            or capture.status in {CAPTURE_STATUS_COMPLETED, CAPTURE_STATUS_FAILED}
+        ):
+            return
+
+        # statusをprocessingに更新
+        is_started = await self._repository.update_processing_status(
+            capture_id=capture_id,
+            processing_generation=capture.processing_generation,
+            expected_statuses=(CAPTURE_STATUS_PENDING,),
+            status=CAPTURE_STATUS_PROCESSING,
+        )
+        if not is_started:
+            return
+        timezone = await self._profiles.get_timezone(capture.user_id)
+        # hashの照合はcomplete_capture_classificationと同じraw_textで行う
+        has_embedding = await self._repository.has_same_content_embedding(
+            capture.user_id, capture_id=capture_id, text=capture.raw_text
+        )
+        return CaptureProcessingInput(
+            capture_id=capture.id,
+            user_id=capture.user_id,
+            raw_text=capture.raw_text,
+            processing_generation=capture.processing_generation,
+            timezone=timezone,
+            has_same_content_embedding=has_embedding,
+        )
 
     async def get_capture(self, user_id: UUID, capture_id: UUID) -> Capture:
         """所有者の Capture を 1 件返す。
@@ -416,97 +454,6 @@ class CaptureService:
 
         raise CaptureNotRetryableError()
 
-    async def process_capture(self, capture_id: UUID, processing_generation: int) -> None:
-        """Capture を分類し、ルート、確認質問、シナリオ、embedding を保存する。
-
-        ジョブの重複実行や再試行で二重に処理しないよう、世代が違う場合と、
-        完了済みか失敗済みの場合は何もせずに戻る。pending から processing への
-        更新に成功した 1 回だけが処理を続ける。タイムゾーンはリマインダー
-        ルートのシナリオにしか要らないので、そのときだけ取得する。
-        embedding は、同じ本文のものが保存済みなら作り直さない。
-
-        Args:
-            capture_id: 処理する Capture。
-            processing_generation: ジョブが想定する処理の世代。
-        """
-        capture = await self._repository.get_by_capture_id(capture_id)
-        if (
-            capture is None
-            or capture.processing_generation != processing_generation
-            or capture.status in {CAPTURE_STATUS_COMPLETED, CAPTURE_STATUS_FAILED}
-        ):
-            return
-
-        # statusをprocessingに更新
-        is_started = await self._repository.update_processing_status(
-            capture_id=capture_id,
-            processing_generation=capture.processing_generation,
-            expected_statuses=(CAPTURE_STATUS_PENDING,),
-            status=CAPTURE_STATUS_PROCESSING,
-        )
-        if not is_started:
-            return
-
-        classification = await self._classifier.classify_capture(
-            capture.raw_text,
-            question_version=CAPTURE_QUESTION_VERSION,
-        )
-        normalized_classification = normalize_classification(classification)
-        urgency_score = normalize_urgency_score(normalized_classification.urgency_score)
-        route = decide_capture_route(
-            category=normalized_classification.category,
-            confidence=normalized_classification.confidence,
-        )
-        clarification_text: str | None = None
-        if route == CAPTURE_ROUTE_CLARIFY:
-            generated = await self._generator.generate_clarification(
-                capture.raw_text,
-                category=normalized_classification.category,
-            )
-            clarification_text = normalize_clarification_text(generated)
-        timezone = (
-            await self._profiles.get_timezone(capture.user_id)
-            if route == CAPTURE_ROUTE_REMINDER
-            else "UTC"
-        )
-
-        scenario = propose_capture_scenario(
-            route=route, raw_text=capture.raw_text, now=self._clock(), timezone=timezone
-        )
-
-        embedding: Embedding | None = None
-        if capture.raw_text.strip() != "":
-            # hashの照合はcomplete_capture_classificationと同じraw_textで行う
-            has_embedding = await self._repository.has_same_content_embedding(
-                capture.user_id, capture_id=capture_id, text=capture.raw_text
-            )
-            if not has_embedding:
-                embedding = await self._embedder.embed_text(capture.raw_text)
-
-        completed = await self._repository.complete_capture_classification(
-            capture_id=capture_id,
-            processing_generation=capture.processing_generation,
-            category=normalized_classification.category,
-            route=route,
-            urgency="normal",
-            urgency_score=urgency_score,
-            confidence=normalized_classification.confidence,
-            policy_version=CAPTURE_ROUTE_POLICY_VERSION,
-            question_version=normalized_classification.question_version,
-            clarification_text=clarification_text,
-            scenario=scenario,
-            embedding=embedding,
-        )
-        if completed is None:
-            return
-
-        await self._repository.save_capture_terms(
-            capture.user_id,
-            capture_id=capture_id,
-            tokenizer_version=CAPTURE_TERMS_TOKENIZER_VERSION,
-            term_counts=count_terms(capture.raw_text, self._tokenize),
-        )
-
     async def release_for_retry(self, capture_id: UUID, generation: int) -> None:
         """処理に失敗した Capture を、同じ世代の pending に戻す。
 
@@ -528,6 +475,51 @@ class CaptureService:
             expected_statuses=(CAPTURE_STATUS_PROCESSING,),
             status=CAPTURE_STATUS_PENDING,
         )
+
+    async def complete_capture(
+        self, capture_input: CaptureProcessingInput, analysis: CaptureAnalysis
+    ) -> bool:
+        """解析の結果を保存し、Capture を completed にする。
+
+        job の 2 つ目の transaction で呼ぶ。分類の結果、シナリオ、embedding を書き、
+        続けて、本文を語に分けた結果を、同じ transaction で保存する。processing で、世代が
+        一致する行だけを完了にする。AI を呼んでいる間に、回復が世代を進めた行や、別の job
+        が完了にした行には書かない。その場合は、語も保存せず、`False` を返す。
+
+        AI の結果ではない値(緊急度の label と route の policy の版)は、ここで足す。
+        語の分割は、本文だけで決まるので、解析器ではなく、ここで行う。
+
+        Args:
+            capture_input: `claim_capture` が返した、解析の入力。
+            analysis: `CaptureAnalyzer.analyze` が返した、解析の結果。
+
+        Returns:
+            完了にできたら True。世代か状態が合わず、書かなかったときは False。
+        """
+        completed = await self._repository.complete_capture_classification(
+            capture_id=capture_input.capture_id,
+            processing_generation=capture_input.processing_generation,
+            category=analysis.category,
+            route=analysis.route,
+            urgency="normal",
+            urgency_score=analysis.urgency_score,
+            confidence=analysis.confidence,
+            policy_version=CAPTURE_ROUTE_POLICY_VERSION,
+            question_version=analysis.question_version,
+            clarification_text=analysis.clarification_text,
+            scenario=analysis.scenario,
+            embedding=analysis.embedding,
+        )
+        if completed is None:
+            return False
+
+        await self._repository.save_capture_terms(
+            capture_input.user_id,
+            capture_id=capture_input.capture_id,
+            tokenizer_version=CAPTURE_TERMS_TOKENIZER_VERSION,
+            term_counts=count_terms(capture_input.raw_text, self._tokenize),
+        )
+        return True
 
     async def mark_processing_failed(self, capture_id: UUID, processing_generation: int) -> None:
         """Capture の処理状態を failed にする。

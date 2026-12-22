@@ -1,5 +1,5 @@
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -8,11 +8,6 @@ from uuid import UUID, uuid4, uuid7
 
 import pytest
 from embedding_helpers import one_hot
-from misura.modules.captures.analysis import (
-    CaptureAnalysis,
-    CaptureAnalyzer,
-    CaptureProcessingInput,
-)
 from profile_helpers import FakeProfileRepository, as_profile_repository
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +28,11 @@ from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import CAPTURE_EMBED_FAKE_MODEL, FakeTextEmbedder
 from misura.ai.metrics import llm_call_count, reset_llm_call
 from misura.ai.tokens import tokenize_text
+from misura.modules.captures.analysis import (
+    CaptureAnalysis,
+    CaptureAnalyzer,
+    CaptureProcessingInput,
+)
 from misura.modules.captures.constants import (
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
@@ -122,19 +122,22 @@ class FakeProcessCaptureRepository:
         *,
         capture_id: UUID,
         processing_generation: int,
-        expected_status: str,
+        expected_statuses: Collection[str],
         status: str,
     ) -> bool:
-        self.transitions.append((expected_status, status))
-        if expected_status == CAPTURE_STATUS_PENDING and not self.allow_start:
+        if CAPTURE_STATUS_PENDING in expected_statuses and not self.allow_start:
+            # 別の job に先に取られた状況。取ろうとした遷移だけを残す
+            self.transitions.append((CAPTURE_STATUS_PENDING, status))
             return False
         if (
             self.capture is None
             or self.capture.id != capture_id
             or self.capture.processing_generation != processing_generation
-            or self.capture.status != expected_status
+            or self.capture.status not in expected_statuses
         ):
             return False
+        # 実際に動いた遷移(行の元の状態から、新しい状態へ)だけを残す
+        self.transitions.append((self.capture.status, status))
         self.capture = replace(self.capture, status=status)
         return True
 
@@ -733,19 +736,6 @@ async def test_claim_capture_reads_nothing_more_when_the_claim_is_lost() -> None
     assert repository.embedding_lookups == []
 
 
-@pytest.mark.asyncio
-async def test_claim_capture_does_not_look_up_an_embedding_for_blank_text() -> None:
-    capture = _capture(raw_text="   ")
-    repository = FakeProcessCaptureRepository(capture, has_embedding=True)
-    service, _ = _parts(repository)
-
-    claimed = await service.claim_capture(capture.id, 1)
-
-    assert claimed is not None
-    assert claimed.has_same_content_embedding is False
-    assert repository.embedding_lookups == []
-
-
 def test_the_analyzer_does_not_depend_on_the_database() -> None:
     # AI の呼び出しの間に、DB を使えないことを、作りで保証する(リポジトリも session も受け取らない)
     parameters = set(inspect.signature(CaptureAnalyzer.__init__).parameters)
@@ -989,7 +979,6 @@ async def test_process_capture_does_not_embed_blank_text() -> None:
     await _service(repository, embedder=embedder).process_capture(capture.id, 1)
 
     assert embedder.texts == []
-    assert repository.embedding_lookups == []
     assert repository.embedding is None
 
 

@@ -5,8 +5,6 @@ from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from misura.ai.factory import (
-    build_capture_classifier,
-    build_clarification_generator,
     build_text_embedder,
 )
 from misura.api.dependencies import get_principal
@@ -65,8 +63,6 @@ def _get_capture_service(
     return CaptureService(
         session=session,
         repository=repository,
-        classifier=build_capture_classifier(),
-        generator=build_clarification_generator(),
         embedder=build_text_embedder(),
         profiles=profile,
         keyword_backend=get_settings().keyword_search_backend,

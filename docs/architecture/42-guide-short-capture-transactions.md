@@ -156,7 +156,7 @@ tx3: release   非最終: processing → pending(同じ世代)を commit。そ�
 
 | 部品 | メソッド | 内容 |
 | --- | --- | --- |
-| `CaptureService` | `claim_capture(capture_id, generation) -> CaptureProcessingInput \| None` | tx1。世代と状態を確かめ、CAS で `processing` にし、AI の入力を読んで返す。進めなければ `None`。**CAS に負けたときは、入力を読まない**(重複した job が、無駄に読まない)。空白だけの本文は、embedding の有無を調べない |
+| `CaptureService` | `claim_capture(capture_id, generation) -> CaptureProcessingInput \| None` | tx1。世代と状態を確かめ、CAS で `processing` にし、AI の入力を読んで返す。進めなければ `None`。**CAS に負けたときは、入力を読まない**(重複した job が、無駄に読まない) |
 | `CaptureAnalyzer`(新規。DB なし。`modules/captures/analysis.py`) | `analyze(input) -> CaptureAnalysis` | 分類、確認質問、シナリオ、embedding。入力と出力は、dataclass。コンストラクタは `classifier`、`generator`、`embedder`、`clock`(リポジトリも session も受け取らない) |
 | `CaptureService` | `complete_capture(input, analysis) -> bool` | tx2。`complete_capture_classification` と `save_capture_terms`。世代が合わなければ、何も保存せず `False` |
 | `CaptureService` | `release_for_retry(capture_id, generation)` | `processing` から `pending`(同じ世代)。世代が違う行や、完了済みの行には触れない |
@@ -243,8 +243,8 @@ except Exception as error:
 
 | ファイル | 内容 |
 | --- | --- |
-| `tests/test_process_capture_service.py` | 既存の約 30 件を、**試験用の入口 `_Pipeline`(claim、analyze、complete の順)**を通して、そのまま使う。分類、確認質問、シナリオ、embedding、語の保存の振る舞いを、分けたあとも守る。足したもの: claim(返す入力、`None` になる条件、CAS に負けたときは何も読まない、空白の本文)、解析器が DB に依存しないこと(コンストラクタの引数)、解析器の単独の動き(タイムゾーン、embedding の省略)、`complete_capture`(成功と、世代違いで `False`)、`release_for_retry`(同じ世代の `pending`、他人の行に触れない)、`mark_processing_failed`(`processing` と `pending` の両方から `failed`、新しい世代と完了済みに触れない) |
-| `tests/test_process_capture_job.py` | **全面的に書き直し。** claim、analyze、complete が別のトランザクションで commit される。**AI の間、開いている session が 0。** 重複した job は claim で止まる。非最終の失敗は、release のあと `Retry`(release の失敗でも `Retry` を隠さない)。complete の失敗も release。最終の失敗は、別の session で `failed`。claim の失敗は、非最終なら release なしで `Retry`、最終なら `failed`。上限を超えた試行は、何もしない |
+| `tests/test_process_capture_service.py` | 既存の約 30 件を、**試験用の入口 `_Pipeline`(claim、analyze、complete の順)**を通して、そのまま使う。分類、確認質問、シナリオ、embedding、語の保存の振る舞いを、分けたあとも守る。足したもの: claim(返す入力、`None` になる条件、CAS に負けたときは何も読まない)、解析器が DB に依存しないこと(コンストラクタの引数)、解析器の単独の動き(タイムゾーン、embedding の省略)、`complete_capture`(成功と、世代違いで `False`)、`release_for_retry`(同じ世代の `pending`、他人の行に触れない)、`mark_processing_failed`(`processing` と `pending` の両方から `failed`、新しい世代と完了済みに触れない) |
+| `tests/test_process_capture_job.py` | **全面的に書き直し。** claim、analyze、complete が別のトランザクションで commit される。**AI の間、開いている session が 0。** 重複した job は claim で止まる。非最終の失敗は、release のあと `Retry`(release の失敗でも `Retry` を隠さない)。complete の失敗も release。最終の失敗は、別の session で `failed`。claim の失敗も、非最終なら release してから `Retry`(job は claim の成否を判定せず、常に release する。release は CAS なので、行が `pending` のままなら何も更新しない)、最終なら `failed`。上限を超えた試行は、何もしない |
 | `tests/test_digest_generation_split.py`(新規) | 組み立て器が DB に依存しないこと。`prepare_report` は、週を読むが、要約を呼ばない。`compose` が、要約を 1 回呼ぶ(記録の無い週と daily は、呼ばない)。`complete_generated_report` が、保存して `True`、先に別の job が終えていれば `False` |
 | `tests/test_generate_digest_report_job.py` | **全面的に書き直し。** prepare、compose、complete が別のトランザクション。**compose の間、session が 0。** 非最終の失敗は `Retry`(failed にしない)。最終の失敗は、別の session で `failed`(error_code は種類だけ)。LLM の障害は、専用の識別子。上限を超えた試行は、何もしない |
 | `tests/test_digest_service.py`、`tests/test_digest_weekly.py` | 試験用の入口 `GenerationPipeline`(`digest_helpers.py`。prepare、compose、complete の順)を通して、既存のテストをそのまま使う |

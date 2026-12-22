@@ -29,6 +29,35 @@ def log_job_failure(
     )
 
 
+def log_release_failure(
+    *,
+    job_name: str,
+    error: Exception,
+    context: dict[str, Any],
+) -> None:
+    """再試行の前に、行を pending へ戻す書き込みが失敗したことを記録する。
+
+    この失敗では、job は `Retry` を送出する。行は processing のまま残るので、再試行の
+    claim は何もしない。`recover_stalled_work` が、`STALLED_AFTER` のあとに、世代を進めて
+    予約し直す。そのため、すぐには直らない状態として、error で記録する。
+
+    Args:
+        job_name: job の名前。
+        error: release の書き込みで起きた例外。元の処理の失敗ではない。
+        context: 調べるための値。Capture の id と世代など。
+    """
+
+    logger.error(
+        "job_release_failed",
+        job_name=job_name,
+        retry_scheduled=True,
+        recovered_by="recover_stalled_work",
+        error_type=type(error).__name__,
+        **context,
+        exc_info=(type(error), error, error.__traceback__),
+    )
+
+
 def log_outbox_enqueue_failure(
     *,
     error: Exception,
