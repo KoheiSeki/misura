@@ -80,6 +80,11 @@ _IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[\x20-\x7E]{8,128}$")
 _MAX_CAPTURE_LENGTH = 2_000
 
 
+# 失敗扱いにできる状態。processing は claim 済みの処理、pending は claim できないまま
+# 最後の試行を終えた処理(claim 自体の失敗)
+_FAILABLE = frozenset({CAPTURE_STATUS_PROCESSING, CAPTURE_STATUS_PENDING})
+
+
 class CaptureService:
     """Capture の作成、参照、更新、削除、AI 処理、検索をまとめるサービス。
 
@@ -436,7 +441,7 @@ class CaptureService:
         is_started = await self._repository.update_processing_status(
             capture_id=capture_id,
             processing_generation=capture.processing_generation,
-            expected_status=CAPTURE_STATUS_PENDING,
+            expected_statuses=(CAPTURE_STATUS_PENDING,),
             status=CAPTURE_STATUS_PROCESSING,
         )
         if not is_started:
@@ -502,11 +507,34 @@ class CaptureService:
             term_counts=count_terms(capture.raw_text, self._tokenize),
         )
 
+    async def release_for_retry(self, capture_id: UUID, generation: int) -> None:
+        """処理に失敗した Capture を、同じ世代の pending に戻す。
+
+        job が、最後ではない試行に失敗したときに呼ぶ。processing のままだと、arq の
+        再試行の claim(pending から processing への更新)が負けて、何も処理されない。
+        そのため、再試行の予約(`Retry`)の前に、pending へ戻す。世代は変えない。
+
+        processing で、世代が一致する行だけを戻す。回復(`recover_stalled_work`)が世代を
+        進めた行や、完了済みの行には触れない。更新できなくても、例外にはしない。呼び出し側は
+        この結果を使わず、`Retry` を予約する。
+
+        Args:
+            capture_id: pending に戻す Capture。
+            generation: 失敗した job の処理の世代。
+        """
+        await self._repository.update_processing_status(
+            capture_id=capture_id,
+            processing_generation=generation,
+            expected_statuses=(CAPTURE_STATUS_PROCESSING,),
+            status=CAPTURE_STATUS_PENDING,
+        )
+
     async def mark_processing_failed(self, capture_id: UUID, processing_generation: int) -> None:
         """Capture の処理状態を failed にする。
 
-        世代と状態が一致するときだけ更新する。古いジョブの失敗が、
-        再試行後の処理を上書きしないようにするため。
+        processing と pending のどちらからでも failed にする。最後の試行で claim が失敗
+        すると、行が pending のまま残るため、pending も対象にする。世代が一致するときだけ
+        更新するので、古いジョブの失敗が、再試行後の処理を上書きすることは無い。
 
         Args:
             capture_id: 失敗扱いにする Capture。
@@ -515,7 +543,7 @@ class CaptureService:
         await self._repository.update_processing_status(
             capture_id=capture_id,
             processing_generation=processing_generation,
-            expected_status=CAPTURE_STATUS_PENDING,
+            expected_statuses=_FAILABLE,
             status=CAPTURE_STATUS_FAILED,
         )
 
