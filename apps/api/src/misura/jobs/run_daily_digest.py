@@ -1,6 +1,5 @@
 from typing import Any
 
-from misura.ai.factory import build_review_summarizer
 from misura.db.session import session_scope
 from misura.jobs.job_logging import log_job_failure
 from misura.jobs.names import RUN_DAILY_DIGEST_JOB_NAME
@@ -37,7 +36,6 @@ async def run_daily_digest(ctx: dict[str, Any]) -> None:
             service = DigestService(
                 digests=DigestRepository(session=session),
                 captures=CaptureRepository(session=session),
-                summarizer=build_review_summarizer(),
             )
             await service.schedule_due_reports()
     except Exception as error:

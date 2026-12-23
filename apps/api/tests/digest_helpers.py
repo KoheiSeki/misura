@@ -6,8 +6,6 @@ from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
 
-from misura.modules.digests.composer import DigestComposer
-
 from misura.ai.review_summary import ReviewSummarizer, WeeklyReviewInput
 from misura.modules.captures.constants import (
     CAPTURE_STATUS_COMPLETED,
@@ -18,6 +16,7 @@ from misura.modules.captures.types import (
     Capture,
     CaptureScenario,
 )
+from misura.modules.digests.composer import DigestComposer
 from misura.modules.digests.constants import (
     DIGEST_KIND_DAILY,
     DIGEST_STATUS_PENDING,

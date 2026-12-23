@@ -10,10 +10,10 @@ from digest_helpers import (
     FakeSummarizer,
     make_report,
 )
-from misura.modules.digests.composer import DigestCompletion, DigestComposer
 
 from misura.ai.review_summary import ReviewSummarizer
 from misura.modules.captures.repository import CaptureRepository
+from misura.modules.digests.composer import DigestCompletion, DigestComposer
 from misura.modules.digests.constants import DIGEST_KIND_DAILY, DIGEST_KIND_WEEKLY
 from misura.modules.digests.repository import DigestRepository
 from misura.modules.digests.service import DigestService

@@ -2,10 +2,11 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 from uuid import UUID, uuid7
 
-from misura.ai.review_summary import ReviewSummarizer, WeeklyReviewInput, WeeklyStats
+from misura.ai.review_summary import WeeklyReviewInput, WeeklyStats
 from misura.core.timezone import local_day_start, utc_now
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.today import rank_today
+from misura.modules.digests.composer import DigestCompletion, PreparedDigest
 from misura.modules.digests.constants import (
     DIGEST_KIND_DAILY,
     DIGEST_KIND_WEEKLY,
@@ -14,13 +15,10 @@ from misura.modules.digests.constants import (
 from misura.modules.digests.content import (
     DAILY_CONTENT_VERSION,
     DAILY_ITEM_LIMIT,
-    EMPTY_WEEK_SUMMARY,
     WEEKLY_CONTENT_VERSION,
     DigestItem,
     build_daily_content,
-    build_weekly_content,
     count_deadlines,
-    normalize_summary,
 )
 from misura.modules.digests.errors import DigestReportNotFoundError, DigestReportNotRetryableError
 from misura.modules.digests.repository import DigestRepository
@@ -53,7 +51,6 @@ class DigestService:
         self,
         digests: DigestRepository,
         captures: CaptureRepository,
-        summarizer: ReviewSummarizer,
         *,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
@@ -68,7 +65,6 @@ class DigestService:
 
         self._digests = digests
         self._captures = captures
-        self._summarizer = summarizer
         self._clock = clock
 
     async def list_reports(self, query: ListDigestReportsQuery) -> list[DigestReport]:
@@ -137,42 +133,62 @@ class DigestService:
 
         return claimed_count
 
-    async def generate_report(self, report_id: UUID) -> None:
-        """`pending` の行の中身を作って、`ready` にする。
+    async def prepare_report(self, report_id: UUID) -> PreparedDigest | None:
+        """`pending` の行を読み、中身を作るための材料を返す。LLM は呼ばない。
 
-        outbox を経由して、`generate_digest_report_job` が呼ぶ。行が無いか、`pending` で
-        なければ、何もせず終える。job は at-least-once で、同じ行に重複して届くことがあり、
-        先に別の job が `ready` か `failed` にした行を、書き換えないため。読んだあとに別の job が
-        先に完了させたときも、`complete_report` が False を返すだけで、例外にはしない。
+        transaction の中で呼ぶ。commit のあとで、`DigestComposer` が session なしで
+        材料から中身を組み立てるので、LLM の要約を待つ間、DB 接続を握らない。行は変えない
+        ので、失敗しても戻す処理は要らず、行は `pending` のまま、job の再試行が最初からやり直す。
 
-        daily は、LLM を使わず、決定論的に作る。Today と同じ候補を `rank_today` で
-        `DAILY_ITEM_LIMIT` 件に絞り、期限の件数と、昨日の完了数を数えて、内容にする。
-        期限と順位は、現在時刻と、行に記録した timezone で決める。昨日は、行の期間の
-        日付の前日で、作るのが遅れても、その行の日の前日を数える。順位付けのあとに
-        消えた Capture は、黙って外す。内容には、題と期限だけを入れ、本文は入れない。
+        行が無いか、`pending` でなければ None を返す。job は at-least-once で、同じ行に
+        重複して届くことがあり、先に別の job が `ready` か `failed` にした行を、作り直さない
+        ため。
 
-        ここでは失敗を確定しない。例外は、そのまま呼び出し側へ上げる。再試行と、最終試行での
-        `failed` への更新は、job が行う。
+        daily は LLM を使わず、決定論的に作るので、内容まで作って返す。weekly は、集計と
+        完了の題を読み、要約の材料として返す。内容は、`DigestComposer` が組み立てる。
 
         Args:
             report_id: 中身を作る行の id。
 
+        Returns:
+            作るべき材料。行が無いか、`pending` でなければ None。
+
         Raises:
-            Exception: 読み出しや組み立てに失敗した。job の retry に任せる。
+            Exception: 読み出しに失敗した。job の retry に任せる。
         """
 
         report = await self._digests.get_report(report_id)
         if report is None or report.status != DIGEST_STATUS_PENDING:
-            return
+            return None
 
         if report.kind == DIGEST_KIND_DAILY:
             content = await self._build_daily_content(report)
-            await self._digests.complete_report(report_id, content=content, summary_model=None)
+            return PreparedDigest(content=content)
         elif report.kind == DIGEST_KIND_WEEKLY:
-            content, summary_model = await self._build_weekly_content(report)
-            await self._digests.complete_report(
-                report_id=report.id, content=content, summary_model=summary_model
-            )
+            review = await self._build_weekly_review(report)
+            return PreparedDigest(review=review)
+        raise ValueError(f"unknown digest kind: {report.kind}")
+
+    async def complete_generated_report(
+        self, report_id: UUID, completion: DigestCompletion
+    ) -> bool:
+        """組み立てた中身を保存し、`pending` の行を `ready` にする。
+
+        transaction の中で呼ぶ。`complete_report` が、`pending` の行だけを更新するので、
+        先に別の job が `ready` か `failed` にした行は書き換えず、False を返す。重複した job の
+        あとから来た結果を捨てるためで、例外にはしない。
+
+        Args:
+            report_id: 保存する行の id。
+            completion: `DigestComposer` が組み立てた、保存する値。
+
+        Returns:
+            保存できたら True。先に別の job が終えていて、保存しなかったら False。
+        """
+
+        return await self._digests.complete_report(
+            report_id, content=completion.content, summary_model=completion.summary_model
+        )
 
     async def retry_report(self, user_id: UUID, *, report_id: UUID) -> DigestReport:
         """failed の行を pending に戻し、中身の生成をもう一度予約する。
@@ -243,30 +259,23 @@ class DigestService:
             done_yesterday_count=done_yesterday_count,
         )
 
-    async def _build_weekly_content(
-        self, report: DigestReport
-    ) -> tuple[dict[str, object], str | None]:
-        """週次レビューの中身を、先週の集計と LLM の要約から組み立てる。
+    async def _build_weekly_review(self, report: DigestReport) -> WeeklyReviewInput:
+        """週次レビューの要約の材料を、先週の集計と完了の題から作る。
 
         先週は、行の期間の日付(月曜)の 0 時から、翌週の月曜の 0 時までで、行に記録した
         timezone で決める。暦日から求めるので、夏時間の週は 167 時間や 169 時間になる。
         記録の数、完了の数、完了の題は、この範囲で読む。未完了と期限超過の数は、今の
         時点の候補から数える。先週の終わりの時点の状態は、記録が無く求められないため。
 
-        先週に Capture が 1 件も無ければ、LLM を呼ばず、`EMPTY_WEEK_SUMMARY` にする。
-        要約の材料が無いので、呼んでも意味がないため。それ以外は、集計と完了の題だけを
-        渡して、LLM を 1 回呼ぶ。本文の項目は渡さない。返った要約は `normalize_summary` を
-        通し、空や長すぎるときは、再試行せず定型文にする。
+        ここでは LLM を呼ばず、内容も作らない。先週に Capture が 1 件も無い週の扱いと、
+        要約の呼び出しは、`DigestComposer` が行う。本文の項目は材料に入れず、集計と完了の
+        題だけにする。
 
         Args:
             report: 中身を作る行。所有者、timezone、期間の日付を使う。
 
         Returns:
-            `build_weekly_content` が作る辞書と、`summary_model` に記録するモデル名の組。
-            LLM を呼ばなかった週は、モデル名が None。
-
-        Raises:
-            ReviewProviderError: LLM の一時的な障害。握りつぶさず、job の retry に任せる。
+            要約の材料(集計と完了の題)。
         """
 
         week_start = local_day_start(report.period_start, timezone=report.timezone)
@@ -292,13 +301,7 @@ class DigestService:
             open_count=len(candidates),
             overdue_count=overdue_count,
         )
-        if stats.captured_count == 0:
-            return build_weekly_content(stats=stats, summary=EMPTY_WEEK_SUMMARY), None
-        review = WeeklyReviewInput(stats=stats, done_titles=done_titles)
-        summary = await self._summarizer.summarize_week(review)
-        return build_weekly_content(
-            stats=stats, summary=normalize_summary(summary)
-        ), self._summarizer.model_name
+        return WeeklyReviewInput(stats=stats, done_titles=done_titles)
 
     async def _load_items(self, user_id: UUID, ranked_ids: Sequence[UUID]) -> list[DigestItem]:
         """順位付けで選んだ id から、ダイジェストの行(題と期限)を順位どおりに作る。
