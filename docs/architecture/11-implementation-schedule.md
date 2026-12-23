@@ -312,8 +312,9 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 5 | Sentry(web、api、worker)と、release の識別子 | `feat/sentry` | Sentry の project(画面) |
 | 5b | LangSmith(AI の呼び出しの trace。本番は本文を隠す) | `feat/langsmith` | 5。本文を送るかの決定 |
 | 5c | `/health/pipeline`、Sentry の uptime monitor と cron monitor | `feat/pipeline-health` | 2、5 |
+| C1 | **「Misura に聞く」チャット(LangGraph)。** 自分の記録について答えるエージェントを、LangGraph のグラフで作る。道具は、既存の検索(hybrid)、Today、ダイジェスト。データを変える操作は、確認を挟む(「Phase 14 の後」の 1) | `feat/chat-langgraph`(ガイドは、着手の前に書く) | 2c、4、4b、5b |
 
-進める順番は、**2c、2、3、3b、4、4b、5、5c、5b**。2 は、前提が無いので、2c の合間にも進められる。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
+進める順番は、**2c、2、3、3b、4、4b、5、5c、5b、C1**。2 は、前提が無いので、2c の合間にも進められる。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
 
 **後ろにずらす(デプロイの時期。提出の時期に合わせる):**
 
@@ -327,7 +328,15 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 **未確認(デプロイのときに確かめる):** 本番の Supabase で、BYPASSRLS のロールを作れるか(43 の 3-2。作れないときの代案も、そこにある。43 は、`feat/rls` のマージ後に、`docs/architecture/` に入る)。
 
-**デプロイと並行して進める学習:** LLM、AI エージェント、LangGraph の学習は、デプロイを待たずに、ローカルで進める(下の「Phase 14 の後」の 1 から)。
+**LangGraph の扱い(2026-12-24、本人が決定):** 別の題材で先に学ぶのではなく、**チャット(C1)の中で使う**。設計と学習を一緒にして、本体への取り込みでの作り直しを避ける。そのぶん、始まりは、4、4b、5b のあとになる。LLM、AI エージェントの学習そのもの(論文、公式文書、小さな試し書き)は、デプロイを待たず、並行して進めてよい。ただし、リポジトリには、C1 の着手まで入れない。
+
+**LangGraph について、確かめたこと(2026-12-24、使い捨ての環境で):**
+
+- Python 3.14 で、`langgraph` 1.3.6 の最小のグラフ(1 ノード)が動いた
+- `langgraph-checkpoint-postgres` 3.3.0 は、**psycopg 3 を使う**(このプロジェクトは `asyncpg`)。`psycopg[binary]` を足さないと、`libpq` が無く、import に失敗する。`psycopg[binary]` を足せば、`AsyncPostgresSaver` を import できた
+- つまり、C1 のガイドで決めることがある。(a) 会話の状態の保存に、LangGraph の checkpointer(psycopg が増える。session モードのプーラーと、RLS の `set_config` との相性を、確かめる)を使うか、(b) 自前の表に、会話を保存して、グラフの状態は、そこから作るか。(c) 依存の増え方(`langchain-core` など)と、`requires-python` の制約を満たすかを、`uv lock` で確かめる(未確認。上の確認は、使い捨ての環境で、このリポジトリの lock ではない)
+- チェックポイントの読み込みは、安全のため、`LANGGRAPH_STRICT_MSGPACK=true` を勧める記述がある(公式の記述。このプロジェクトでの扱いは、未確認)
+
 
 Week 11 の、元の項目は、次のとおり。上の表は、これらを、作業の単位に分けて、順序と状態をつけたもの。
 
@@ -399,7 +408,7 @@ Phase 14 の完了後は、次の順で拡張する。各段階の前に、週�
 
 | 順 | 内容 | 主な技術 |
 | --- | --- | --- |
-| 1 | 「Hibi に聞く」チャット。自分の記録について答える。根拠の記録へのリンクを付け、データを変える操作は確認を挟む | tool calling、SSE streaming、会話の保存、AI コスト上限、prompt injection 対策、task success rate の評価 |
+| 1 | 「Misura に聞く」チャット(上の C1)。自分の記録について答える。根拠の記録へのリンクを付け、データを変える操作は確認を挟む | **LangGraph(グラフ、tool calling、checkpointer、human-in-the-loop)**、SSE streaming、会話の保存、AI コスト上限、prompt injection 対策、task success rate の評価 |
 | 2 | Memory Engine の最小構成。記録から事実・予定・好みを抽出し、重複を統合して、チャットの道具にする | 抽出、統合の job、reranking、検索の評価 |
 | 3 | 推論の serving の比較。open-weight モデルを OpenAI 互換サーバーで動かし、商用モデルと比べて、処理ごとにモデルを選ぶ | 品質・latency・費用の計測、model routing |
 | 4 | レシートの写真から支出を記録する | VLM、構造化抽出、Storage の署名付き URL |
