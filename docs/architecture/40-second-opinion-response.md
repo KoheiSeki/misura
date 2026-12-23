@@ -44,7 +44,7 @@
 
 - **Redis をジョブの唯一の保存先にしない(レビューの推奨のとおり)。** outbox は DB にあり、正。enqueue に失敗した行は `pending` のまま、5 秒ごとの cron で再送される。enqueue 済みの job が Redis から失われても、`recover_stalled_work` が、**10 分動かない `pending` と `processing` を、5 分ごとの実行で拾い直す**(世代を上げて、outbox に積み直す)。
 - **最悪の遅れ:** Redis が空になっても、10 分から 15 分の遅れで、Capture の処理が再開する。
-- **訂正(2026-12-21):** 上の復旧は、今の実装では、成り立たない場合がある。`recover_stalled_work` が拾うのは `processing` の行だけで、`process_capture_job` は、状態の更新から完了までを 1 つのトランザクションで行うため、`processing` は他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま残り、拾われない。トランザクションを分ける修正を、先に行う([42](./42-guide-short-capture-transactions.md))。
+- **訂正(2026-12-21)と、その解消(2026-12-24):** 以前は、`processing` が他から見えず、Redis が空になると Capture が `pending` のまま残った。トランザクションを、claim、AI の呼び出し、complete に分けて、解消した([42](./42-guide-short-capture-transactions.md))。ローカルの統合テストで確かめた。実際の worker での試験は、まだ。
 - **決定: Render の Key Value の Free で始める。** 利用者がごく少数で、無料の範囲で始める方針のため。
   - Free は、データがメモリだけ。25 MB、接続 50、workspace に 1 つ。再起動と停止で消える。Render が、いつでも再起動しうる。
   - 有料(月 10 ドルほど。二次情報)は、ディスクへの永続化が既定で有効(1 秒ごと)。
@@ -58,14 +58,14 @@
 
 | 推奨 | 現状 |
 | --- | --- |
-| 重複実行: worker 側で冪等性 | `process_capture` が、世代の違い、完了済み、失敗済みなら、何もせず戻る。`pending` から `processing` への更新(条件付きの 1 文)に成功した 1 回だけが進む。完了の書き込みは、世代を条件に持ち、復旧のあとに遅れて終わった古い worker の結果は捨てられる。embedding は、同じ本文なら作り直さない |
+| 重複実行: worker 側で冪等性 | `claim_capture`(以前は `process_capture`)が、世代の違い、完了済み、失敗済みなら `None` を返し、job は何もせず終える。`pending` から `processing` への更新(条件付きの 1 文)に成功した 1 回だけが進む。完了の書き込みは、世代を条件に持ち、復旧のあとに遅れて終わった古い worker の結果は捨てられる。embedding は、同じ本文なら作り直さない |
 | リトライ: 指数バックオフ | arq の `max_tries` と、retry の間隔(`jobs/retry.py`) |
 | 最大試行回数 | `max_tries` で上限がある |
 | 失敗ジョブ: Dead Letter 相当 | `captures.status = 'failed'` が、その役割。最終の試行で失敗したものは、Sentry に送る(予定) |
 | ジョブ状態 | `pending`、`processing`、`completed`、`failed` が DB の列にある |
 | worker 停止: processing の回収 | `recover_stalled_work`(3-2) |
 
-- **残る穴:** worker が AI(Jev、LLM)を呼んだあと、commit の前に止まると、同じ AI の呼び出しが繰り返される。`process_capture_job` は、状態の更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**(`session_scope` 1 回)で行う。止まると、すべて rollback され、Capture は `pending` に戻り、`recover_stalled_work` が拾い直す。結果は同じだが、AI の費用が二重にかかる。(2026-12-21 訂正: 以前は、AI の呼び出しが、DB のトランザクションの外にあると書いたが、実際は、中にある。[42](./42-guide-short-capture-transactions.md))
+- **残る穴:** worker が AI(Jev、LLM)を呼んだあと、complete の前に止まると、同じ AI の呼び出しが繰り返される。`process_capture_job` は、claim(commit)、AI の呼び出し、complete の順で、transaction を分けている(2026-12-24)。止まると、行は `processing` のまま残り、`recover_stalled_work` が `pending`(世代 +1)に戻して拾い直す。結果は同じだが、AI の費用が二重にかかる。(2026-12-21 の訂正: 当時は、AI の呼び出しが、DB のトランザクションの中にあった。[42](./42-guide-short-capture-transactions.md))
 - **判断: 許容する。** 試行回数に上限があるので、二重の費用は、その上限までに収まる。AI 使用量の記録(3-5)で、二重の呼び出しも見える(`processing_generation` を記録する)。
 - **未確認:** 重複した job が来ても結果が変わらないことを、テストで確かめているか。無ければ足す。
 
@@ -109,7 +109,7 @@
 | Prepared Statements の制限 | `statement_cache_size=0`(asyncpg)。SQLAlchemy の dialect の cache も確認する |
 | セッション状態への依存 | 今のコードは、トランザクションをまたぐ状態を使っていない(advisory lock、`SET`、`LISTEN`/`NOTIFY` が無いことを確認した)。`FOR UPDATE SKIP LOCKED` は、トランザクションの中で完結するので問題ない |
 | 接続単位で保持する設定 | RLS の `app.user_id` は、`set_config(…, true)` で、トランザクションの中だけ有効にする |
-| トランザクション外の DB 操作 | api と worker の両方で、接続方式とトランザクション境界を確認する。今は、AI の呼び出しが、トランザクションの中にある(`process_capture_job`、`generate_digest_report_job`)。Pooler では、トランザクションの間、サーバー側の接続を握る。短くする案は [42](./42-guide-short-capture-transactions.md) |
+| トランザクション外の DB 操作 | api と worker の両方で、接続方式とトランザクション境界を確認する。AI の呼び出しは、トランザクションの外に出した(2026-12-24。`process_capture_job` と `generate_digest_report_job`。[42](./42-guide-short-capture-transactions.md))。api の検索で、SQL のあとに検索語の embedding を作る点は、残っている(42 の 3-8) |
 | migration | Pooler を通さず、直接の接続かセッションモードで流す |
 | プール | 小さいプール(1 プロセス最大 5 接続、`pool_pre_ping`)。2026-12-22 の変更で、セッションモード |
 

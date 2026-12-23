@@ -1,6 +1,6 @@
 # ガイド: トランザクション境界の見直し(着手順序 2b2)
 
-2026-12-22。ブランチは `refactor/short-capture-transactions`。[38](./38-production-infrastructure.md) の着手順序の 2b2 にあたる。このガイドは、**背景、技術の説明、設計、作業の手順、確認すること**をまとめる。`src/` は、これまでどおり、あなたが書く。私は、RED のテストと、計画、レビューを出す。ガイドの形は、[テンプレート](../templates/guide-template.md)に従う。
+2026-12-22。ブランチは `refactor/short-capture-transactions`。**2026-12-24 に、capture と digest の実装を終えた**(実際の worker での確認と、PR は、これから)。[38](./38-production-infrastructure.md) の着手順序の 2b2 にあたる。このガイドは、**背景、技術の説明、設計、作業の手順、確認すること**をまとめる。`src/` は、これまでどおり、あなたが書く。私は、RED のテストと、計画、レビューを出す。ガイドの形は、[テンプレート](../templates/guide-template.md)に従う。
 
 この内容は、もとは [41](./41-guide-db-connection-for-pooler.md) の 3-6 に書いた。別の PR になる作業なので、専用のガイドに移し、コードを読み直して、設計を具体にした。
 
@@ -163,7 +163,7 @@ tx3: release   非最終: processing → pending(同じ世代)を commit。そ�
 | `CaptureService` | `mark_processing_failed(capture_id, generation)` | **`processing` からも、`pending` からも `failed` にする**(世代が一致するときだけ)。完了済み、失敗済みには触れない |
 | `CaptureService` のコンストラクタ | `CaptureService(session, repository, embedder, profiles, *, clock, tokenize, ...)` | **`classifier` と `generator` を外す**(解析器に移る)。`embedder` は、検索の検索語の embedding に使うので残す |
 
-`CaptureProcessingInput` は、`capture_id`、`user_id`、`raw_text`、`generation`、`timezone`、`has_same_content_embedding`。`CaptureAnalysis` は、`complete_capture_classification` に渡す値(category、route、urgency_score、confidence、clarification_text、scenario、embedding など)。
+`CaptureProcessingInput` は、`capture_id`、`user_id`、`raw_text`、`processing_generation`、`timezone`、`has_same_content_embedding`。`CaptureAnalysis` は、`category`、`route`、`urgency_score`、`confidence`、`question_version`、`clarification_text`、`scenario`、`embedding`。どちらも `modules/captures/analysis.py` にある、値だけの dataclass(`urgency` と `policy_version` は、AI の結果ではないので、`complete_capture` が足す)。
 
 **job の形(案):**
 
@@ -195,8 +195,8 @@ except Exception as error:
 - **状態は `pending`、`ready`、`failed` だけ。** 復旧は、`requeue_stalled_reports` が、`pending` のまま止まった行に、outbox を足す(世代なし、状態を変えない)。**Redis が空でも、この復旧は、今のままで動く**(問題 2 は、当てはまらない)。
 - **当てはまるのは、問題 1 だけ。** weekly の LLM の要約の間、接続を握る。ただし、`get_report` は、ロックを取らない読み出しなので、握るのは、行ロックでなく、接続だけ。
 - **直し方:** `processing` の状態は、足さない(冪等で、`complete_report` が `pending` の行だけを `ready` にするため、不要)。**daily も weekly も、同じ 3 段にそろえる**(daily は、LLM を呼ばないだけ)。
-  - tx1: `DigestService.prepare_report(report_id) -> PreparedDigest | None`。行を読み、`pending` でなければ `None`。daily と、記録の無い週は、内容まで作る。LLM が要る週は、要約の入力(`WeeklyReviewInput`)と集計(`WeeklyStats`)を返す。commit。
-  - 組み立て(DB なし): `DigestComposer(summarizer).compose(prepared) -> DigestCompletion`(`modules/digests/composer.py`)。LLM が要るときだけ、要約を呼ぶ。コンストラクタは `summarizer` だけ。
+  - tx1: `DigestService.prepare_report(report_id) -> PreparedDigest | None`。行を読み、`pending` でなければ `None`(未知の `kind` は `ValueError`)。daily は、内容まで作って `PreparedDigest.content` に入れる。weekly は、要約の材料(`WeeklyReviewInput`。集計 `WeeklyStats` と完了の題を持つ)を `PreparedDigest.review` に入れる。`content` と `review` は、どちらか一方だけに値が入る。commit。
+  - 組み立て(DB なし): `DigestComposer(summarizer).compose(prepared) -> DigestCompletion`(`modules/digests/composer.py`)。`content` があれば、そのまま返す。weekly で先週の記録が無ければ、LLM を呼ばず定型文(`EMPTY_WEEK_SUMMARY`)にする。それ以外は、要約を 1 回呼び、`normalize_summary` を通す。**記録の無い週の判断は、`prepare_report` ではなく、ここにある**(`build_weekly_content` を呼ぶ場所を 1 か所にするため)。コンストラクタは `summarizer` だけ。`DigestCompletion` は、`content` と `summary_model`(LLM を呼ばなければ `None`)。
   - tx2: `DigestService.complete_generated_report(report_id, completion) -> bool`。`complete_report` が、`pending` のときだけ `ready` にする。先に別の job が終えていれば、`False`(例外にしない)。
   - `DigestService` のコンストラクタから、`summarizer` を外す。
 - **重複した job が、同時に届くと、LLM を 2 回呼ぶ。** capture と違い、claim が無いため。`complete_report` が、後の書き込みを捨てるので、結果は正しい。費用だけ。重複は、outbox の重複配送や、回復の再依頼のときだけで、まれ。**許容する**(代わりに、`generating` の状態を足す案は、状態と migration が増えるので、採用しない)。
@@ -229,9 +229,9 @@ except Exception as error:
    4. `CaptureAnalyzer`(DB なし)を作る。`process_capture` の (3) から (7) を、移す。
    5. `claim_capture` と `complete_capture` を作る。`process_capture` は、これらに分けて、消す。
    6. `process_capture_job` を、3-4 の形に書き換える。
-4. **digest の実装(あなた):** 3-7 の形にする(`composer.py` を作り、`DigestService` から要約器を外す)。
-5. **検証:** ローカルで、worker を起動し、実際に Capture を処理する(正常、AI の失敗、worker の強制終了と回復)。
-6. **文書:** 41 と 38 の、関連する記述を直す。
+4. **digest の実装(あなた。2026-12-24 に完了):** 3-7 の形にする(`composer.py` を作り、`DigestService` から要約器を外す)。
+5. **検証(capture は 2026-12-24 に実施。digest の実 worker は未実施):** ローカルで、worker を起動し、実際に Capture を処理する(正常、AI の失敗、worker の強制終了と回復)。
+6. **文書(2026-12-24 に完了):** 41、38、39、40 の、関連する記述を直した。
 
 ### 4-2. テスト(書いた。2026-12-22)
 
@@ -275,11 +275,11 @@ except Exception as error:
 
 ## 5. 完了の条件
 
-- [ ] 単体テストと、統合テストが通る(4-2)
-- [ ] 本物の worker で、正常、AI の失敗、強制終了と回復を確かめた(4-1 の 5)
-- [ ] **Redis を空にしても、Capture が `pending` のまま残らない**(回復で拾われる)ことを、ローカルで確かめた
-- [ ] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、pytest(`--ignore=tests/integration`)
-- [ ] 41、38、39、40 の、関連する記述を直した(「空の Redis の試験は、失敗する見込み」の訂正を、取り消す)
+- [x] 単体テストと、統合テストが通る(4-2)。2026-12-24 に確認(単体は `--ignore=tests/integration` で全件、統合は `test_capture_processing_transactions.py` の 7 件)
+- [x] 本物の worker で、正常、AI の失敗、強制終了と回復を確かめた(4-1 の 5)。2026-12-24、capture のみ(9 節の E6)。digest の weekly(LLM)は、実 worker では未確認
+- [x] **Redis を空にしても、Capture が `pending` のまま残らない**(回復で拾われる)ことを、ローカルで確かめた。2026-12-24(9 節の E6)
+- [x] CI と同じコマンドが通る(2026-12-24 に確認): `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、pytest(`--ignore=tests/integration`)
+- [x] 41、38、39、40 の、関連する記述を直した(「空の Redis の試験は、失敗する見込み」の訂正は、実装で解消した旨に直した)。2026-12-24
 
 ## 6. つまずいたときの症状
 
@@ -346,3 +346,21 @@ except Exception as error:
 - 回復のあと、遅れて動いた job が、世代の条件で止まること(統合テストで確かめる)。
 - AI の呼び出しの間に、プールの借用数が 0 になること(統合テストで確かめる)。
 - digest の weekly で、LLM を 2 回呼ぶ頻度(重複の起きやすさ)。
+
+### E6. 実際の worker で、正常、AI の失敗、強制終了と回復(2026-12-24)
+
+実際の arq の worker(別プロセス)、実際の Redis(Docker の `redis`。**DB 番号 5 だけ**を使い、`FLUSHDB` もその番号に限った)、ローカルの Supabase の DB で行った。AI は、キーを空にして fake にし、失敗の筋書きだけ、閉じたポートに向けた。試験用のユーザーと行は、最後に削除した。
+
+| 筋書き | 結果 |
+| --- | --- |
+| A: 正常 | `pending`、`completed`(世代 1) |
+| B: AI の失敗(embedding が接続できない) | 3 回試行し、待ち時間は約 5 秒、約 10 秒。ログに `job_attempt_failed` が 3 回(最終は `final_attempt=True`)。最後に `failed`(世代 1) |
+| C: AI の呼び出しの最中に `kill -9` | `processing`(世代 1)のまま残った。3 秒たっても変わらず、AI の最中に止めたことを確かめた |
+| C: Redis(DB 5)を空にして、worker を再起動 | `recover_stalled_work` が、約 160 秒後(5 分ごとの実行のため、待ち時間は実行の時刻による)に、`pending`(世代 2)へ戻し、そのあと `completed`(世代 2)。outbox の世代は `[1, 2]` |
+
+**注意:**
+
+- 最初の 2 回の実行は、**起動中の開発用の worker(Redis の DB 0)が、同じ DB の outbox を取り合って**、結果が混ざった(B が失敗せず `completed` になった)。止めてから、やり直した結果が、上の表。実際に外部へ送ったのは、その開発用 worker が処理したときの、短い試験用の本文だけ。
+- 試験の本文は、毎回変える。同じユーザーで同じ本文だと、2 回目からは embedding を作らず(保存済みのため)、失敗の筋書きにならない。
+- B の経過で、`pending` と `processing` の行き来は、0.5 秒ごとの観察では見えなかった(release の直後に、すぐ claim されるため)。再試行は、ログで確かめた。
+- digest の weekly(LLM)は、実 worker では、まだ確かめていない。
