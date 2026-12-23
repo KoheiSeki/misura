@@ -11,7 +11,11 @@ from misura.ai.factory import (
     build_text_embedder,
 )
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_job_failure, log_release_failure
+from misura.jobs.job_logging import (
+    log_final_failure_not_recorded,
+    log_job_failure,
+    log_release_failure,
+)
 from misura.jobs.names import PROCESS_CAPTURE_JOB_NAME
 from misura.jobs.retry import retry_delay
 from misura.modules.captures.analysis import CaptureAnalyzer
@@ -101,9 +105,17 @@ async def process_capture_job(
         }
 
         if is_final_attempt:
-            async with session_scope() as session:
-                await _service(session, embedder).mark_processing_failed(
-                    capture_id, processing_generation
+            try:
+                async with session_scope() as session:
+                    await _service(session, embedder).mark_processing_failed(
+                        capture_id, processing_generation
+                    )
+            except Exception as mark_processing_error:
+                log_final_failure_not_recorded(
+                    job_name=PROCESS_CAPTURE_JOB_NAME,
+                    error=mark_processing_error,
+                    recovered_by="recover_stalled_work",
+                    context=context,
                 )
         log_job_failure(
             job_name=PROCESS_CAPTURE_JOB_NAME,

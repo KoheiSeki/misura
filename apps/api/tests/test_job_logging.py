@@ -86,3 +86,47 @@ def test_log_outbox_enqueue_failure_serializes_uuid_fields(
     assert fields["aggregate_id"] == str(aggregate_id)
     assert fields["target_job"] == "process_capture_job"
     assert fields["retry_on_next_relay"] is True
+
+
+def test_log_final_failure_not_recorded_errors_with_the_recovery_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logger = FakeLogger()
+    monkeypatch.setattr(logging_module, "logger", logger)
+    error = RuntimeError("database is down")
+
+    logging_module.log_final_failure_not_recorded(
+        job_name="process_capture_job",
+        error=error,
+        recovered_by="recover_stalled_work",
+        context={"capture_id": "capture-1", "processing_generation": 2},
+    )
+
+    assert logger.warning_calls == []
+    event, fields = logger.error_calls[0]
+    assert event == "job_final_failure_not_recorded"
+    assert fields["job_name"] == "process_capture_job"
+    assert fields["recovered_by"] == "recover_stalled_work"
+    assert fields["error_type"] == "RuntimeError"
+    assert fields["capture_id"] == "capture-1"
+    assert fields["processing_generation"] == 2
+    # 書き込みの失敗の例外を、スタックトレースつきで残す
+    assert fields["exc_info"][1] is error
+
+
+def test_log_final_failure_not_recorded_keeps_the_exception_message_out_of_the_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 例外のメッセージは、本文の断片を含み得る。項目には入れず、exc_info にだけ残す
+    logger = FakeLogger()
+    monkeypatch.setattr(logging_module, "logger", logger)
+
+    logging_module.log_final_failure_not_recorded(
+        job_name="generate_digest_report_job",
+        error=RuntimeError("raw title: 牛乳を買う"),
+        recovered_by="requeue_stalled_reports",
+        context={"report_id": "report-1"},
+    )
+
+    _, fields = logger.error_calls[0]
+    assert "牛乳" not in str({k: v for k, v in fields.items() if k != "exc_info"})

@@ -31,18 +31,22 @@ class FakeDigestRepository:
     """`fail_report` が、どの session で呼ばれたかを記録する fake。"""
 
     failed: list[tuple[object, UUID, str]] = []  # noqa: RUF012
+    fail_error: Exception | None = None
 
     def __init__(self, session: object) -> None:
         self._session = session
 
     async def fail_report(self, report_id: UUID, *, error_code: str) -> bool:
         self.failed.append((self._session, report_id, error_code))
+        if self.fail_error is not None:
+            raise self.fail_error
         return True
 
 
 @pytest.fixture(autouse=True)
 def _reset_failed() -> None:
     FakeDigestRepository.failed = []
+    FakeDigestRepository.fail_error = None
 
 
 class _Harness:
@@ -63,6 +67,7 @@ class _Harness:
         self.open_sessions = 0
         self.open_sessions_during_compose: int | None = None
         self.logged: list[dict[str, Any]] = []
+        self.unrecorded: list[dict[str, Any]] = []
         harness = self
 
         @asynccontextmanager
@@ -117,6 +122,13 @@ class _Harness:
         monkeypatch.setattr(job_module, "build_review_summarizer", lambda: object())
         monkeypatch.setattr(
             job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
+        )
+        # 実装前は、この名前が無い。raising=False にして、この機能の試験だけが落ちるようにする
+        monkeypatch.setattr(
+            job_module,
+            "log_final_failure_not_recorded",
+            lambda **kwargs: self.unrecorded.append(kwargs),
+            raising=False,
         )
 
 
@@ -243,3 +255,36 @@ async def test_job_does_nothing_after_the_final_attempt(monkeypatch: pytest.Monk
     assert harness.events == []
     assert harness.scopes == []
     assert FakeDigestRepository.failed == []
+
+
+@pytest.mark.asyncio
+async def test_job_raises_the_original_error_and_logs_when_marking_failed_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # failed にする書き込みが失敗しても、元の失敗の記録と、元の例外の送出を、失わない。
+    # 行は pending のまま残り、`requeue_stalled_reports` が拾い直す
+    harness = _Harness(monkeypatch, compose_error=RuntimeError("summary failed"))
+    FakeDigestRepository.fail_error = RuntimeError("database is down")
+    report_id = uuid7()
+
+    with pytest.raises(RuntimeError, match="summary failed"):
+        await job_module.generate_digest_report_job({"job_try": _FINAL_ATTEMPT}, report_id)
+
+    assert harness.logged[0]["attempt"] == _FINAL_ATTEMPT
+    [unrecorded] = harness.unrecorded
+    assert str(unrecorded["error"]) == "database is down"
+    assert unrecorded["job_name"] == "generate_digest_report_job"
+    assert unrecorded["recovered_by"] == "requeue_stalled_reports"
+    assert unrecorded["context"] == {"report_id": str(report_id)}
+
+
+@pytest.mark.asyncio
+async def test_job_does_not_log_an_unrecorded_failure_when_marking_failed_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, compose_error=RuntimeError("summary failed"))
+
+    with pytest.raises(RuntimeError, match="summary failed"):
+        await job_module.generate_digest_report_job({"job_try": _FINAL_ATTEMPT}, uuid7())
+
+    assert harness.unrecorded == []

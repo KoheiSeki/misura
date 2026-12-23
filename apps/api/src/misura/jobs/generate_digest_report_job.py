@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.factory import build_review_summarizer
 from misura.ai.review_summary import ReviewProviderError
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_job_failure
+from misura.jobs.job_logging import log_final_failure_not_recorded, log_job_failure
 from misura.jobs.names import GENERATE_DIGEST_REPORT_JOB_NAME
 from misura.jobs.retry import retry_delay
 from misura.modules.captures.repository import CaptureRepository
@@ -78,9 +78,17 @@ async def generate_digest_report_job(ctx: dict[str, Any], report_id: UUID) -> No
         delay = None if is_final_attempt else retry_delay(attempt)
 
         if is_final_attempt:
-            async with session_scope() as session:
-                repository = DigestRepository(session=session)
-                await repository.fail_report(report_id, error_code=_error_code(error))
+            try:
+                async with session_scope() as session:
+                    repository = DigestRepository(session=session)
+                    await repository.fail_report(report_id, error_code=_error_code(error))
+            except Exception as fail_report_error:
+                log_final_failure_not_recorded(
+                    job_name=GENERATE_DIGEST_REPORT_JOB_NAME,
+                    error=fail_report_error,
+                    recovered_by="requeue_stalled_reports",
+                    context={"report_id": str(report_id)},
+                )
         log_job_failure(
             job_name=GENERATE_DIGEST_REPORT_JOB_NAME,
             error=error,

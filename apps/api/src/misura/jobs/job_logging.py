@@ -29,6 +29,39 @@ def log_job_failure(
     )
 
 
+def log_final_failure_not_recorded(
+    *, job_name: str, error: Exception, recovered_by: str, context: dict[str, Any]
+) -> None:
+    """最終試行で、行を failed にする書き込みが失敗したことを記録する。
+
+    この失敗では、job は元の失敗を記録し、元の例外を送出する。行は failed にならず、
+    capture なら processing のまま、digest なら pending のまま残る。書き込みの失敗の例外で、
+    元の失敗の記録と送出を隠さないよう、別のログにする。すぐには直らない状態なので、
+    error で記録する。
+
+    `recovered_by` は、行を拾い直す仕組みを示す。ただし、capture で claim 自体も失敗していた
+    ときは、行が pending のままで、`recover_stalled_work` は拾わない。この記録は、そのような
+    行に気づく手がかりにもなる。
+
+    例外のメッセージは、本文の断片を含み得るので、項目には入れず、`exc_info` にだけ残す。
+
+    Args:
+        job_name: job の名前。
+        error: failed にする書き込みで起きた例外。元の処理の失敗ではない。
+        recovered_by: 行を拾い直す仕組みの名前。`recover_stalled_work` など。
+        context: 調べるための値。Capture の id と世代、digest の行の id など。
+    """
+
+    logger.error(
+        "job_final_failure_not_recorded",
+        job_name=job_name,
+        recovered_by=recovered_by,
+        error_type=type(error).__name__,
+        **context,
+        exc_info=(type(error), error, error.__traceback__),
+    )
+
+
 def log_release_failure(
     *,
     job_name: str,
