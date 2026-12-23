@@ -220,6 +220,14 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 範囲と、決めたこと(URL の構成、タブの状態、SSO の方式)は、[34](./34-week10-6-rename-ui-and-sso.md)。実装の計画は、[名前の切り替え](../superpowers/plans/2026-12-12-week10-6-rename.md)、[検索の重み](../superpowers/plans/2026-12-12-week10-6-search-weights.md)、[UI の反映](../superpowers/plans/2026-12-12-week10-6-ui.md)、[SSO](../superpowers/plans/2026-12-12-week10-6-sso.md)。ブランチは、機能ごとに `main` から作る。順番は、名前の切り替え(2 つのブランチと、リポジトリ名とディレクトリ名の変更)、検索の重み、UI の反映(2 つのブランチ)、SSO。検索は、画面から方式の選択を外す変更を、UI の反映の前に済ませるため、名前の切り替えの次に入れる。
 
+**進み具合(2026-12-24 時点。マージ済みの PR と、コードから確認した):**
+
+- 名前の切り替え: 内部の名前(パッケージ、環境変数の接頭辞、npm のスコープ、DB のロール)は、完了(#4 など)
+- 検索の重み: 完了(#5)
+- 既存の画面への UI の反映: 完了(#6 から #11)
+- **SSO(Google と GitHub): 未着手。** ログインは、今も `signInWithPassword`(`apps/web/src/app/login/actions.ts`)。デプロイの前に要る。着手の順は、下の Week 11 の表の外に、別に決める
+- この間に、予定にない作業を挟んだ: 保存した語によるキーワード検索(#12 から #23)。長い本文での精度と速さを、先に確かめる必要があったため([36](./36-keyword-search-evaluation-criteria.md)、[37](./37-stored-terms-keyword-search.md))
+
 ### 1. 名前の切り替え(Hibi から Misura へ)
 順番は、次のとおり。内部の名前の変更は、機械的な作業なので、**画面の変更とは別の commit** にして、テストと CI が緑のままであることを、確かめながら進める。
 
@@ -273,6 +281,64 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 ## Week 11: 本番運用品質とデプロイ
 
 **2026-12-21 の変更:** 学習が目的で、費用を抑えたいため、**デプロイ(Vercel、Render、Supabase production)は、当面見送る。** この週の、デプロイを前提にしない項目(構造化ログ、request ID の伝播、Sentry、health check、rate limit と AI の費用の上限、RLS、AI 使用量の記録)は、ローカルで進める。デプロイと、デプロイ先での測定は、提出の時期に合わせて行う。詳細は [38](./38-production-infrastructure.md) の 6 と [40](./40-second-opinion-response.md)。LLM、AI エージェント、LangGraph の学習は、デプロイを待たずに始める。
+
+### 進み具合と、これからの順序(2026-12-24 時点)
+
+番号は、[38](./38-production-infrastructure.md) の 6 の表の「順」。詳細(ブランチの案、先に要るもの)は、38 を見る。
+
+**完了:**
+
+| 順 | 作業 | 状態 |
+| --- | --- | --- |
+| 0、1 | 運用の手順と、インフラ構成の決定 | 完了(#23、#24) |
+| 2b | プーラー(セッションモード)に対応する DB 接続。engine の作成と終了を、起動と終了に結ぶ | 完了(#25。ローカルのプーラーで確認) |
+| 2b2 | トランザクション境界の見直し。capture と digest の job を、短い transaction に分け、AI の呼び出しを接続の外に出す。Redis が空でも、回復する | 完了(#26、#27、#28。実際の worker で、capture と digest の両方を確認。[42](./42-guide-short-capture-transactions.md)) |
+
+**進行中:**
+
+| 順 | 作業 | 状態 |
+| --- | --- | --- |
+| 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | ガイド(`43-guide-row-level-security.md`。`feat/rls` のブランチにあり、まだマージしていない)と、RED のテストを書いた。実装は、これから |
+
+**これから(ローカルで進める。デプロイを前提にしない):**
+
+| 順 | 作業 | ブランチの案 | 先に要るもの |
+| --- | --- | --- | --- |
+| 2 | `/health/live` と `/health/ready`(今あるのは `/api/v1/health` だけ) | `feat/health-endpoints` | なし。2c と並行できる |
+| 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | `feat/structured-logs` | 今ある `configure_logging` の確認 |
+| 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`) | `feat/correlation-id` | 3 |
+| 4 | 利用者ごとの rate limit(1 分あたり)。画面で、OpenAI の上限と spend alert を設定 | `feat/rate-limit-and-ai-cost-cap` | Redis。**公開の前に要る** |
+| 4b | AI 使用量の記録と、profile の表示(2 つの PR) | `feat/ai-usage`、`feat/usage-display` | 2c(新しい表を、最初から RLS 付きで作る) |
+| 5 | Sentry(web、api、worker)と、release の識別子 | `feat/sentry` | Sentry の project(画面) |
+| 5b | LangSmith(AI の呼び出しの trace。本番は本文を隠す) | `feat/langsmith` | 5。本文を送るかの決定 |
+| 5c | `/health/pipeline`、Sentry の uptime monitor と cron monitor | `feat/pipeline-health` | 2、5 |
+| C1 | **「Misura に聞く」チャット(LangGraph)。** 自分の記録について答えるエージェントを、LangGraph のグラフで作る。道具は、既存の検索(hybrid)、Today、ダイジェスト。データを変える操作は、確認を挟む(「Phase 14 の後」の 1) | `feat/chat-langgraph`(ガイドは、着手の前に書く) | 2c、4、4b、5b |
+
+進める順番は、**2c、2、3、3b、4、4b、5、5c、5b、C1**。2 は、前提が無いので、2c の合間にも進められる。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
+
+**後ろにずらす(デプロイの時期。提出の時期に合わせる):**
+
+| 順 | 作業 |
+| --- | --- |
+| 6 | `render.yaml` に、worker、Redis、環境変数、health check の経路を足す |
+| 7、7b | Supabase production に migration とロールを適用する。バックアップ(`pg_dump` を暗号化して R2 へ)と、復旧の演習。**招待の前に要る** |
+| 8、9、9b、10 | api と worker を Render へ deploy する。デプロイ先で測る。Redis を空にして、復旧を試す。サイズと数を決める |
+| 11 | web を Vercel へ deploy する。OAuth の redirect と CORS の origin を、本番のドメインに合わせる |
+| (Week 10.6 の残り) | SSO。デプロイの前に要る |
+
+**未確認(デプロイのときに確かめる):** 本番の Supabase で、BYPASSRLS のロールを作れるか(43 の 3-2。作れないときの代案も、そこにある。43 は、`feat/rls` のマージ後に、`docs/architecture/` に入る)。
+
+**LangGraph の扱い(2026-12-24、本人が決定):** 別の題材で先に学ぶのではなく、**チャット(C1)の中で使う**。設計と学習を一緒にして、本体への取り込みでの作り直しを避ける。そのぶん、始まりは、4、4b、5b のあとになる。LLM、AI エージェントの学習そのもの(論文、公式文書、小さな試し書き)は、デプロイを待たず、並行して進めてよい。ただし、リポジトリには、C1 の着手まで入れない。
+
+**LangGraph について、確かめたこと(2026-12-24、使い捨ての環境で):**
+
+- Python 3.14 で、`langgraph` 1.3.6 の最小のグラフ(1 ノード)が動いた
+- `langgraph-checkpoint-postgres` 3.3.0 は、**psycopg 3 を使う**(このプロジェクトは `asyncpg`)。`psycopg[binary]` を足さないと、`libpq` が無く、import に失敗する。`psycopg[binary]` を足せば、`AsyncPostgresSaver` を import できた
+- つまり、C1 のガイドで決めることがある。(a) 会話の状態の保存に、LangGraph の checkpointer(psycopg が増える。session モードのプーラーと、RLS の `set_config` との相性を、確かめる)を使うか、(b) 自前の表に、会話を保存して、グラフの状態は、そこから作るか。(c) 依存の増え方(`langchain-core` など)と、`requires-python` の制約を満たすかを、`uv lock` で確かめる(未確認。上の確認は、使い捨ての環境で、このリポジトリの lock ではない)
+- チェックポイントの読み込みは、安全のため、`LANGGRAPH_STRICT_MSGPACK=true` を勧める記述がある(公式の記述。このプロジェクトでの扱いは、未確認)
+
+
+Week 11 の、元の項目は、次のとおり。上の表は、これらを、作業の単位に分けて、順序と状態をつけたもの。
 
 - JSON構造化ログを実装する
 - request IDとtrace IDを伝播する
@@ -342,7 +408,7 @@ Phase 14 の完了後は、次の順で拡張する。各段階の前に、週�
 
 | 順 | 内容 | 主な技術 |
 | --- | --- | --- |
-| 1 | 「Hibi に聞く」チャット。自分の記録について答える。根拠の記録へのリンクを付け、データを変える操作は確認を挟む | tool calling、SSE streaming、会話の保存、AI コスト上限、prompt injection 対策、task success rate の評価 |
+| 1 | 「Misura に聞く」チャット(上の C1)。自分の記録について答える。根拠の記録へのリンクを付け、データを変える操作は確認を挟む | **LangGraph(グラフ、tool calling、checkpointer、human-in-the-loop)**、SSE streaming、会話の保存、AI コスト上限、prompt injection 対策、task success rate の評価 |
 | 2 | Memory Engine の最小構成。記録から事実・予定・好みを抽出し、重複を統合して、チャットの道具にする | 抽出、統合の job、reranking、検索の評価 |
 | 3 | 推論の serving の比較。open-weight モデルを OpenAI 互換サーバーで動かし、商用モデルと比べて、処理ごとにモデルを選ぶ | 品質・latency・費用の計測、model routing |
 | 4 | レシートの写真から支出を記録する | VLM、構造化抽出、Storage の署名付き URL |
