@@ -230,7 +230,7 @@ except Exception as error:
    5. `claim_capture` と `complete_capture` を作る。`process_capture` は、これらに分けて、消す。
    6. `process_capture_job` を、3-4 の形に書き換える。
 4. **digest の実装(あなた。2026-12-24 に完了):** 3-7 の形にする(`composer.py` を作り、`DigestService` から要約器を外す)。
-5. **検証(capture は 2026-12-24 に実施。digest の実 worker は未実施):** ローカルで、worker を起動し、実際に Capture を処理する(正常、AI の失敗、worker の強制終了と回復)。
+5. **検証(2026-12-24 に実施。capture は E6、digest は E7):** ローカルで、worker を起動し、実際に Capture を処理する(正常、AI の失敗、worker の強制終了と回復)。
 6. **文書(2026-12-24 に完了):** 41、38、39、40 の、関連する記述を直した。
 
 ### 4-2. テスト(書いた。2026-12-22)
@@ -276,7 +276,7 @@ except Exception as error:
 ## 5. 完了の条件
 
 - [x] 単体テストと、統合テストが通る(4-2)。2026-12-24 に確認(単体は `--ignore=tests/integration` で全件、統合は `test_capture_processing_transactions.py` の 7 件)
-- [x] 本物の worker で、正常、AI の失敗、強制終了と回復を確かめた(4-1 の 5)。2026-12-24、capture のみ(9 節の E6)。digest の weekly(LLM)は、実 worker では未確認
+- [x] 本物の worker で、正常、AI の失敗、強制終了と回復を確かめた(4-1 の 5)。2026-12-24。capture は 9 節の E6、digest は E7
 - [x] **Redis を空にしても、Capture が `pending` のまま残らない**(回復で拾われる)ことを、ローカルで確かめた。2026-12-24(9 節の E6)
 - [x] CI と同じコマンドが通る(2026-12-24 に確認): `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、pytest(`--ignore=tests/integration`)
 - [x] 41、38、39、40 の、関連する記述を直した(「空の Redis の試験は、失敗する見込み」の訂正は、実装で解消した旨に直した)。2026-12-24
@@ -363,4 +363,22 @@ except Exception as error:
 - 最初の 2 回の実行は、**起動中の開発用の worker(Redis の DB 0)が、同じ DB の outbox を取り合って**、結果が混ざった(B が失敗せず `completed` になった)。止めてから、やり直した結果が、上の表。実際に外部へ送ったのは、その開発用 worker が処理したときの、短い試験用の本文だけ。
 - 試験の本文は、毎回変える。同じユーザーで同じ本文だと、2 回目からは embedding を作らず(保存済みのため)、失敗の筋書きにならない。
 - B の経過で、`pending` と `processing` の行き来は、0.5 秒ごとの観察では見えなかった(release の直後に、すぐ claim されるため)。再試行は、ログで確かめた。
-- digest の weekly(LLM)は、実 worker では、まだ確かめていない。
+
+### E7. digest の weekly を、実際の worker で(2026-12-24)
+
+E6 と同じ環境(実際の arq の worker、Redis の DB 5、ローカルの DB)で、digest を流した。LLM は、キーを空にして fake、閉じたポート、または、応答しないポートに向けた。試験用のユーザーと行は、最後に削除した。dev の worker は止めてある。
+
+| 筋書き | 結果 |
+| --- | --- |
+| W1: weekly、先週に記録のある週(fake の LLM) | `ready`。`summary_model` は `fake-review-summary`。要約は、記録の件数などを含む文 |
+| W2: weekly、記録の無い週 | `ready`。`summary_model` は `NULL`。要約は定型文(LLM を呼ばない) |
+| W3: daily | `ready`。`summary_model` は `NULL` |
+| W4: LLM の障害(閉じたポート) | 3 回試行し、約 19 秒後に `failed`。`error_code` は `review_provider_error` |
+| W5: LLM が応答しない間 | 行は `pending` のまま。`idle in transaction` の接続は、前後とも 0(LLM を待つ間、DB の transaction を握らない) |
+| W5: そのまま `kill -9`、Redis(DB 5)を空にして、worker を再起動 | `pending` のまま残ったあと、回復(`requeue_stalled_reports`)が再予約し、`ready`。約 34 秒後(cron の実行の時刻による) |
+
+**注意:**
+
+- W5 で LLM の呼び出しの最中に止まったことは、行が `pending` のままだったこと(fake なら、W1 のように数秒で `ready` になる)で判断した。worker のログに、呼び出しの記録は無い。
+- `idle in transaction` は、DB 全体の件数で数えた(worker 専用の絞り込みはしていない)。前後とも 0 だった。
+- 重複した job が LLM を 2 回呼ぶ場合(3-7)は、この試験では起こしていない。
