@@ -33,6 +33,7 @@ class _Harness:
         analyze_error: Exception | None = None,
         complete_error: Exception | None = None,
         release_error: Exception | None = None,
+        fail_error: Exception | None = None,
     ) -> None:
         self.events: list[str] = []
         self.scopes: list[_Scope] = []
@@ -41,6 +42,7 @@ class _Harness:
         self.open_sessions_during_analyze: int | None = None
         self.calls: dict[str, tuple[Any, ...]] = {}
         self.logged: list[dict[str, Any]] = []
+        self.unrecorded: list[dict[str, Any]] = []
         harness = self
 
         @asynccontextmanager
@@ -86,6 +88,8 @@ class _Harness:
 
             async def mark_processing_failed(self, capture_id: UUID, generation: int) -> None:
                 record("fail", capture_id, generation)
+                if fail_error is not None:
+                    raise fail_error
 
         class FakeAnalyzer:
             def __init__(self, **kwargs: object) -> None:
@@ -110,6 +114,13 @@ class _Harness:
             job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
         )
         monkeypatch.setattr(job_module, "retry_delay", lambda attempt: attempt * 5.0)
+        # 実装前は、この名前が無い。raising=False にして、この機能の試験だけが落ちるようにする
+        monkeypatch.setattr(
+            job_module,
+            "log_final_failure_not_recorded",
+            lambda **kwargs: self.unrecorded.append(kwargs),
+            raising=False,
+        )
 
 
 @pytest.mark.asyncio
@@ -266,3 +277,42 @@ async def test_job_ignores_an_attempt_above_the_limit(monkeypatch: pytest.Monkey
 
     assert harness.events == []
     assert harness.scopes == []
+
+
+@pytest.mark.asyncio
+async def test_job_raises_the_original_error_and_logs_when_marking_failed_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # failed にする書き込みが失敗しても、元の失敗の記録と、元の例外の送出を、失わない。
+    # 行は processing(または pending)のまま残り、回復が拾い直す
+    harness = _Harness(
+        monkeypatch,
+        analyze_error=RuntimeError("processing failed"),
+        fail_error=RuntimeError("database is down"),
+    )
+    capture_id = uuid7()
+
+    with pytest.raises(RuntimeError, match="processing failed"):
+        await job_module.process_capture_job({"job_try": 3}, capture_id, processing_generation=2)
+
+    assert harness.events == ["claim", "analyze", "fail"]
+    # 元の失敗は、これまでどおり記録する
+    assert harness.logged[0]["attempt"] == 3
+    # failed を書けなかったことも、別に記録する
+    [unrecorded] = harness.unrecorded
+    assert str(unrecorded["error"]) == "database is down"
+    assert unrecorded["job_name"] == "process_capture_job"
+    assert unrecorded["recovered_by"] == "recover_stalled_work"
+    assert unrecorded["context"] == {"capture_id": str(capture_id), "processing_generation": 2}
+
+
+@pytest.mark.asyncio
+async def test_job_does_not_log_an_unrecorded_failure_when_marking_failed_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, analyze_error=RuntimeError("processing failed"))
+
+    with pytest.raises(RuntimeError, match="processing failed"):
+        await job_module.process_capture_job({"job_try": 3}, uuid7(), processing_generation=1)
+
+    assert harness.unrecorded == []
