@@ -1,6 +1,5 @@
 from dataclasses import fields
 from datetime import UTC, date, datetime
-from typing import cast
 from uuid import UUID
 
 import pytest
@@ -9,12 +8,13 @@ from digest_helpers import (
     FakeCaptureRepository,
     FakeDigestRepository,
     FakeSummarizer,
+    GenerationPipeline,
+    build_pipeline,
     make_candidate,
     make_report,
 )
 
-from misura.ai.review_summary import ReviewProviderError, ReviewSummarizer, WeeklyReviewInput
-from misura.modules.captures.repository import CaptureRepository
+from misura.ai.review_summary import ReviewProviderError, WeeklyReviewInput
 from misura.modules.digests.constants import (
     DIGEST_KIND_WEEKLY,
 )
@@ -23,8 +23,6 @@ from misura.modules.digests.content import (
     SUMMARY_FALLBACK_TEXT,
     WeeklyStats,
 )
-from misura.modules.digests.repository import DigestRepository
-from misura.modules.digests.service import DigestService
 
 # 2026-11-09 は月曜。東京は 09:00。先週は 11-02 の月曜から 11-08 の日曜まで
 _MONDAY = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
@@ -44,13 +42,8 @@ def _service(
     digests: FakeDigestRepository,
     captures: FakeCaptureRepository,
     summarizer: FakeSummarizer,
-) -> DigestService:
-    return DigestService(
-        digests=cast(DigestRepository, digests),
-        captures=cast(CaptureRepository, captures),
-        summarizer=cast(ReviewSummarizer, summarizer),
-        clock=lambda: _MONDAY,
-    )
+) -> GenerationPipeline:
+    return build_pipeline(digests, captures, summarizer, clock=lambda: _MONDAY)
 
 
 @pytest.mark.asyncio

@@ -7,8 +7,6 @@ import pytest
 from profile_helpers import FakeProfileRepository, as_profile_repository
 from sqlalchemy.exc import IntegrityError
 
-from misura.ai.fake_clarification import FakeClarificationGenerator
-from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import FakeTextEmbedder
 from misura.modules.captures.errors import (
     CaptureNotEditableError,
@@ -215,8 +213,6 @@ def _service(
         CaptureService(
             session,
             repository,
-            FakeCaptureClassifier(),
-            FakeClarificationGenerator(),
             FakeTextEmbedder(),
             as_profile_repository(FakeProfileRepository()),
         ),

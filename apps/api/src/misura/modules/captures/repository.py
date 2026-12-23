@@ -1,5 +1,5 @@
 import hashlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
@@ -374,18 +374,21 @@ class CaptureRepository:
         *,
         capture_id: UUID,
         processing_generation: int,
-        expected_status: str,
+        expected_statuses: Collection[str],
         status: str,
     ) -> bool:
-        """処理状態を、期待する状態のときだけ別の状態へ進める。
+        """処理状態を、期待する状態のどれかのときだけ別の状態へ進める。
 
-        `status` と `processing_generation` が両方一致するときだけ更新する。古い世代の
-        job や、別の job が先に進めた行は更新されない。
+        `status` が `expected_statuses` のどれかに一致し、かつ `processing_generation` が
+        一致するときだけ更新する。古い世代の job や、別の job が先に進めた行は更新されない。
+        状態の条件は 1 つの UPDATE 文の `IN` で判定するので、複数の状態を許しても、判定と
+        更新の間に状態が変わることは無い。
 
         Args:
             capture_id: Capture の id。
             processing_generation: job の引数の処理世代。
-            expected_status: 更新前に期待する状態。
+            expected_statuses: 更新前に期待する状態の集まり。`frozenset` かタプルで渡す。
+                str を渡すと、1 文字ずつの集まりとして扱われ、誤動作する。
             status: 更新後の状態。
 
         Returns:
@@ -396,7 +399,7 @@ class CaptureRepository:
             update(CaptureModel)
             .where(
                 CaptureModel.id == capture_id,
-                CaptureModel.status == expected_status,
+                CaptureModel.status.in_(expected_statuses),
                 CaptureModel.processing_generation == processing_generation,
             )
             .values(status=status, updated_at=func.now())

@@ -276,7 +276,7 @@ async def _completed(
     assert await repo.update_processing_status(
         capture_id=capture.id,
         processing_generation=capture.processing_generation,
-        expected_status=CAPTURE_STATUS_PENDING,
+        expected_statuses=(CAPTURE_STATUS_PENDING,),
         status=CAPTURE_STATUS_PROCESSING,
     )
     completed = await repo.complete_capture_classification(
@@ -362,13 +362,13 @@ async def test_captures_that_are_not_completed_are_not_counted(session: AsyncSes
     await repo.update_processing_status(
         capture_id=processing.id,
         processing_generation=processing.processing_generation,
-        expected_status=CAPTURE_STATUS_PENDING,
+        expected_statuses=(CAPTURE_STATUS_PENDING,),
         status=CAPTURE_STATUS_PROCESSING,
     )
     await repo.update_processing_status(
         capture_id=failed.id,
         processing_generation=failed.processing_generation,
-        expected_status=CAPTURE_STATUS_PENDING,
+        expected_statuses=(CAPTURE_STATUS_PENDING,),
         status=CAPTURE_STATUS_FAILED,
     )
 

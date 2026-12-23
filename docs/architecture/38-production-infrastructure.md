@@ -44,7 +44,7 @@ keyword 検索を、DB に保存した語を引く方式にしたので、本番
 
 - sudachi の辞書(`sudachidict-core`)は、image を約 204 MB 増やす([37](./37-stored-terms-keyword-search.md))。
 - 辞書を読むと、メモリが約 74 MB 増える(macOS での実測。Linux の値は未確認)。
-- **api と worker が、それぞれ辞書を読む**。api は、起動時に先読みする。worker は、最初の `process_capture` で読む。
+- **api と worker が、それぞれ辞書を読む**。api は、起動時に先読みする。worker は、最初の `complete_capture`(語の保存)で読む。
 - Render のインスタンスのメモリ上限に収まるかは、デプロイで確かめる。上限と価格は、契約するプランで確かめる(この文書では、数字を決めない)。
 
 ### DB への往復
@@ -61,11 +61,11 @@ keyword 検索を、DB に保存した語を引く方式にしたので、本番
 ### 語の表の大きさと、書き込み
 
 - 測定の疑似データでは、20,000 件で 880,087 行(1 件あたり約 44 語)。索引(`ix_capture_terms__user_id_term`)を含む大きさの実測は、未了([37](./37-stored-terms-keyword-search.md)のリスク)。
-- 書き込みは worker の `process_capture` に足した。Capture 1 件の処理に、語の保存の分の時間が増える。
+- 書き込みは worker の `complete_capture`(`process_capture` を分けた後の保存の段)に足した。Capture 1 件の処理に、語の保存の分の時間が増える。
 
 ### migration の順番
 
-語の表の migration(`20261215151314_capture_search_term.sql`)は、**コードより先に適用する**。コードが先に出ると、`process_capture` の語の保存が、表が無くて失敗する。Week 11 の「DB の migration を先に適用してから、API と Worker のコードを出す」と同じ順番。
+語の表の migration(`20261215151314_capture_search_term.sql`)は、**コードより先に適用する**。コードが先に出ると、`complete_capture` の語の保存が、表が無くて失敗する。Week 11 の「DB の migration を先に適用してから、API と Worker のコードを出す」と同じ順番。
 
 ## 4. 決めること
 
@@ -117,7 +117,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 - **Free:** データはメモリだけ。25 MB、接続は 50 まで、workspace に 1 つ。再起動や停止で消える。Render が、いつでも再起動しうる。
 - **有料:** ディスクへの永続化が既定で有効(1 秒ごと)。価格は、月 10 ドルほど(二次情報。Render の価格表で確認する)。
 - **この設計は、Redis が空になっても、復旧する。** outbox は DB にあり、`recover_stalled_work` が、10 分(`STALLED_AFTER`)動かない `pending` と `processing` を、5 分ごとの実行で拾い直す。つまり、最悪で、**10 分から 15 分の遅れ**で、Capture の処理が再開する。Redis のデータは、再構築できる。
-- **訂正(2026-12-21): この復旧は、今の実装では、成り立たない場合がある。** `recover_stalled_work` が拾うのは、`processing` のまま止まった行**だけ**(`pending` には触れない)。ところが `process_capture_job` は、`pending` から `processing` への更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**で行い、commit は最後の 1 回。`processing` は、他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま、outbox は `published` で残り、誰も拾わない。修正は、トランザクションを分けること([41](./41-guide-db-connection-for-pooler.md) の 3-6)。修正するまで、下の「空になったときの復旧の試験」は、失敗する見込み。
+- **訂正(2026-12-21)と、その解消(2026-12-24):** 以前の `process_capture_job` は、`pending` から `processing` への更新、AI の呼び出し、完了の書き込みを、**1 つのトランザクション**で行い、`processing` が他から見えなかった。`recover_stalled_work` は `processing` の行だけを拾うので、Redis が空になって job が失われると、Capture は `pending` のまま誰にも拾われなかった。**トランザクションを、claim、AI の呼び出し(接続なし)、complete に分けて、解消した**([42](./42-guide-short-capture-transactions.md))。claim は AI の前に commit するので、`processing` が他から見え、worker が落ちても `recover_stalled_work` が拾う。ローカルの統合テスト(7 件)で、「落ちた worker の行が `pending`(世代 2)に戻り、次の job が `completed` まで進める」ことを確かめた。**実際の worker と Redis を空にした試験(下)は、まだ。**
 
 **決定(2026-12-20、本人): Free で始める。** 「無料の範囲で始める」方針に合わせる。空にする試験(下)で、復旧を確かめる。次のいずれかになったら、有料に切り替える: (1) 再起動が頻繁で、処理の遅れが目立つ。(2) 25 MB か 50 接続の上限に当たる。(3) 遅れを数秒にしたい(永続化)。Free から有料への変更で、データは消えるが、キューだけなので問題ない。
 
@@ -159,7 +159,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 - `stored_terms_not_ready` の警告(語の表が最新でない記録が残っている)。出続けるのは、語の保存の失敗か、版の食い違いのしるし([運用](../operations/stored-terms-keyword-search.md))
 - 検索の p95。リクエストのログの `durationMs` から。基準の上限(100 ms、500 ms。仮)と比べる
-- worker の `process_capture` の失敗数(語の保存の失敗を含む)
+- worker の capture の処理(`process_capture_job`)の失敗数(語の保存の失敗を含む)
 
 **決定(2026-12-20、本人):**
 
@@ -291,7 +291,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 1 | **インフラ構成とツールを、まとめて決める**: 利用の規模(4-0)、リージョン、Redis、DB の接続方式、監視の道具、rate limit と費用の上限、構成図(4-1 から 4-9) | 決定。結果と構成図を 38 に書く(docs の PR) | `docs/infrastructure-decisions` | 0。Supabase の production project を作り、プーラーで `asyncpg` が動くかを試す。Render と Vercel のログ機能を確かめる |
 | 2 | `/health/live` と `/health/ready` | コード | `feat/health-endpoints` | なし(1 と並行できる) |
 | 2b | プーラー(セッションモード)に対応する DB 接続(`engine_options()`、`pool_pre_ping`)。ローカルのプーラーの設定。api と worker の起動時に engine を作り、終了時に閉じる | コード | `feat/db-connection-for-pooler` | 1。ローカルのプーラーで確認済み(2026-12-22)。本番の URL は、デプロイの時期に |
-| 2b2 | **トランザクション境界の見直し**: capture と digest の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([41](./41-guide-db-connection-for-pooler.md) の 3-6) | コード | `refactor/short-capture-transactions` | 2b。RED のテストは 41 の 3-6 の表 |
+| 2b2 | **トランザクション境界の見直し(実装済み、2026-12-24。実 worker での確認と PR は、これから)**: capture の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。digest の weekly は、LLM の呼び出しを、接続の外に出す(状態は足さない。復旧は今のままで動く)。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([42](./42-guide-short-capture-transactions.md)) | コード | `refactor/short-capture-transactions` | 2b。設計とテストの案は 42 |
 | 2c | RLS(ロールの分離、`set_config`、ポリシー、分離のテスト)(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
 | 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`)(4-10) | コード | `feat/correlation-id` | 3 |

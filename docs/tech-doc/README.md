@@ -6,7 +6,7 @@
 
 ```bash
 cd docs/tech-doc
-npm install pptxgenjs          # 初回だけ(リポジトリの依存には、入れない)
+npm install pptxgenjs react react-dom react-icons sharp   # 初回だけ(リポジトリの依存には、入れない)。後ろの 4 つは、アイコン用
 node build.js                  # tech-doc.pptx ができる
 OUT=~/Desktop/tech-doc.pptx node build.js   # 出力先を変える
 ```
@@ -25,3 +25,5 @@ OUT=~/Desktop/tech-doc.pptx node build.js   # 出力先を変える
 ## 内容の出どころ
 
 第 1 部は、[docs/architecture/41-guide-db-connection-for-pooler.md](../architecture/41-guide-db-connection-for-pooler.md) の内容(背景、実験の記録 E1 から E7)から作った。数字を変えるときは、先にそちらを直す。
+
+第 2 部(Capture の処理フロー)は、[docs/architecture/42-guide-short-capture-transactions.md](../architecture/42-guide-short-capture-transactions.md) の設計(3-1 から 3-9)から作った。設計を変えるときは、先にそちらを直す。

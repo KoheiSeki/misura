@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -27,6 +28,11 @@ from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import CAPTURE_EMBED_FAKE_MODEL, FakeTextEmbedder
 from misura.ai.metrics import llm_call_count, reset_llm_call
 from misura.ai.tokens import tokenize_text
+from misura.modules.captures.analysis import (
+    CaptureAnalysis,
+    CaptureAnalyzer,
+    CaptureProcessingInput,
+)
 from misura.modules.captures.constants import (
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
@@ -116,19 +122,22 @@ class FakeProcessCaptureRepository:
         *,
         capture_id: UUID,
         processing_generation: int,
-        expected_status: str,
+        expected_statuses: Collection[str],
         status: str,
     ) -> bool:
-        self.transitions.append((expected_status, status))
-        if expected_status == CAPTURE_STATUS_PENDING and not self.allow_start:
+        if CAPTURE_STATUS_PENDING in expected_statuses and not self.allow_start:
+            # 別の job に先に取られた状況。取ろうとした遷移だけを残す
+            self.transitions.append((CAPTURE_STATUS_PENDING, status))
             return False
         if (
             self.capture is None
             or self.capture.id != capture_id
             or self.capture.processing_generation != processing_generation
-            or self.capture.status != expected_status
+            or self.capture.status not in expected_statuses
         ):
             return False
+        # 実際に動いた遷移(行の元の状態から、新しい状態へ)だけを残す
+        self.transitions.append((self.capture.status, status))
         self.capture = replace(self.capture, status=status)
         return True
 
@@ -273,6 +282,63 @@ def _capture(
     )
 
 
+def _parts(
+    repository: FakeProcessCaptureRepository,
+    classifier: RecordingClassifier | ScriptedClassifier | FakeCaptureClassifier | None = None,
+    generator: ScriptedGenerator | FakeClarificationGenerator | None = None,
+    embedder: RecordingEmbedder | FakeTextEmbedder | None = None,
+    profiles: FakeProfileRepository | None = None,
+    *,
+    clock: Callable[[], datetime] | None = None,
+    tokenize: Tokenizer | None = None,
+) -> tuple[CaptureService, CaptureAnalyzer]:
+    """job と同じ部品の組(DB を使うサービスと、DB を使わない解析器)を作る。"""
+
+    embedder = embedder or FakeTextEmbedder()
+    extra: dict[str, Callable[[], datetime] | Tokenizer] = {}
+    if clock is not None:
+        extra["clock"] = clock
+    if tokenize is not None:
+        extra["tokenize"] = tokenize
+    service = CaptureService(
+        cast(AsyncSession, None),
+        cast(CaptureRepository, repository),
+        embedder,
+        as_profile_repository(profiles or FakeProfileRepository()),
+        **extra,
+    )
+    analyzer = CaptureAnalyzer(
+        classifier=classifier or FakeCaptureClassifier(),
+        generator=generator or FakeClarificationGenerator(),
+        embedder=embedder,
+        **({"clock": clock} if clock is not None else {}),
+    )
+    return service, analyzer
+
+
+class _Pipeline:
+    """job が行う claim、analyze、complete の順を、1 つにした試験用の入口。
+
+    処理の中身(分類、確認質問、シナリオ、embedding、語の保存)の試験を、
+    トランザクションを分けたあとも、そのまま使うための入口。分け方そのものの試験は、
+    `claim_capture` などを直接呼ぶ。
+    """
+
+    def __init__(self, service: CaptureService, analyzer: CaptureAnalyzer) -> None:
+        self.service = service
+        self.analyzer = analyzer
+
+    async def process_capture(self, capture_id: UUID, processing_generation: int) -> None:
+        claimed = await self.service.claim_capture(capture_id, processing_generation)
+        if claimed is None:
+            return
+        analysis = await self.analyzer.analyze(claimed)
+        await self.service.complete_capture(claimed, analysis)
+
+    async def mark_processing_failed(self, capture_id: UUID, processing_generation: int) -> None:
+        await self.service.mark_processing_failed(capture_id, processing_generation)
+
+
 def _service(
     repository: FakeProcessCaptureRepository,
     classifier: RecordingClassifier | ScriptedClassifier | FakeCaptureClassifier | None = None,
@@ -282,21 +348,11 @@ def _service(
     *,
     clock: Callable[[], datetime] | None = None,
     tokenize: Tokenizer | None = None,
-) -> CaptureService:
-    extra: dict[str, Callable[[], datetime] | Tokenizer] = {}
-    if clock is not None:
-        extra["clock"] = clock
-    if tokenize is not None:
-        extra["tokenize"] = tokenize
-    return CaptureService(
-        cast(AsyncSession, None),
-        cast(CaptureRepository, repository),
-        classifier or FakeCaptureClassifier(),
-        generator or FakeClarificationGenerator(),
-        embedder or FakeTextEmbedder(),
-        as_profile_repository(profiles or FakeProfileRepository()),
-        **extra,
+) -> _Pipeline:
+    service, analyzer = _parts(
+        repository, classifier, generator, embedder, profiles, clock=clock, tokenize=tokenize
     )
+    return _Pipeline(service, analyzer)
 
 
 @pytest.mark.asyncio
@@ -558,7 +614,21 @@ async def test_process_capture_reraises_processing_failure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mark_processing_failed_transitions_pending_to_failed() -> None:
+async def test_mark_processing_failed_transitions_processing_to_failed() -> None:
+    capture = _capture(status=CAPTURE_STATUS_PROCESSING)
+    repository = FakeProcessCaptureRepository(capture)
+
+    await _service(repository).mark_processing_failed(capture.id, 1)
+
+    assert repository.capture is not None
+    assert repository.capture.status == CAPTURE_STATUS_FAILED
+    assert (CAPTURE_STATUS_PROCESSING, CAPTURE_STATUS_FAILED) in repository.transitions
+
+
+@pytest.mark.asyncio
+async def test_mark_processing_failed_also_fails_a_capture_that_was_never_claimed() -> None:
+    # 最後の試行で、claim の書き込み自体が失敗した場合。行は pending のまま。
+    # failed にしないと、回復の対象にならず、利用者も再試行できないまま残る
     capture = _capture()
     repository = FakeProcessCaptureRepository(capture)
 
@@ -566,21 +636,236 @@ async def test_mark_processing_failed_transitions_pending_to_failed() -> None:
 
     assert repository.capture is not None
     assert repository.capture.status == CAPTURE_STATUS_FAILED
-    assert repository.transitions[-1] == (
-        CAPTURE_STATUS_PENDING,
-        CAPTURE_STATUS_FAILED,
-    )
+    assert (CAPTURE_STATUS_PENDING, CAPTURE_STATUS_FAILED) in repository.transitions
 
 
 @pytest.mark.asyncio
-async def test_mark_processing_failed_does_not_overwrite_newer_generation() -> None:
-    capture = _capture(generation=2)
+@pytest.mark.parametrize("status", [CAPTURE_STATUS_PENDING, CAPTURE_STATUS_PROCESSING])
+async def test_mark_processing_failed_does_not_overwrite_newer_generation(status: str) -> None:
+    capture = _capture(status=status, generation=2)
     repository = FakeProcessCaptureRepository(capture)
 
     await _service(repository).mark_processing_failed(capture.id, 1)
 
     assert repository.capture is not None
+    assert repository.capture.status == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [CAPTURE_STATUS_COMPLETED, CAPTURE_STATUS_FAILED])
+async def test_mark_processing_failed_does_not_touch_a_finished_capture(status: str) -> None:
+    capture = _capture(status=status)
+    repository = FakeProcessCaptureRepository(capture)
+
+    await _service(repository).mark_processing_failed(capture.id, 1)
+
+    assert repository.capture is not None
+    assert repository.capture.status == status
+
+
+# --- トランザクションを分けたあとの、claim、analyze、complete、release ---
+
+
+def _input(**overrides: object) -> CaptureProcessingInput:
+    values: dict[str, object] = {
+        "capture_id": uuid7(),
+        "user_id": uuid4(),
+        "raw_text": "牛乳を買う",
+        "processing_generation": 1,
+        "timezone": "Asia/Tokyo",
+        "has_same_content_embedding": False,
+    }
+    values.update(overrides)
+    return CaptureProcessingInput(**values)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_claim_capture_moves_pending_to_processing_and_returns_the_input() -> None:
+    capture = _capture(raw_text="牛乳を買う")
+    repository = FakeProcessCaptureRepository(capture, has_embedding=True)
+    profiles = FakeProfileRepository("America/New_York")
+    service, _ = _parts(repository, profiles=profiles)
+
+    claimed = await service.claim_capture(capture.id, 1)
+
+    assert claimed == CaptureProcessingInput(
+        capture_id=capture.id,
+        user_id=capture.user_id,
+        raw_text="牛乳を買う",
+        processing_generation=1,
+        timezone="America/New_York",
+        has_same_content_embedding=True,
+    )
+    assert repository.capture is not None
+    assert repository.capture.status == CAPTURE_STATUS_PROCESSING
+    assert repository.transitions == [(CAPTURE_STATUS_PENDING, CAPTURE_STATUS_PROCESSING)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "capture",
+    [
+        None,
+        _capture(generation=2),
+        _capture(status=CAPTURE_STATUS_PROCESSING),
+        _capture(status=CAPTURE_STATUS_COMPLETED),
+        _capture(status=CAPTURE_STATUS_FAILED),
+    ],
+)
+async def test_claim_capture_returns_none_when_the_job_does_not_apply(
+    capture: Capture | None,
+) -> None:
+    repository = FakeProcessCaptureRepository(capture)
+    capture_id = capture.id if capture is not None else uuid7()
+    service, _ = _parts(repository)
+
+    assert await service.claim_capture(capture_id, 1) is None
+
+
+@pytest.mark.asyncio
+async def test_claim_capture_reads_nothing_more_when_the_claim_is_lost() -> None:
+    # 重複した job は、claim に負けたら、AI の入力を読まずに戻る
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture, allow_start=False)
+    profiles = FakeProfileRepository()
+    service, _ = _parts(repository, profiles=profiles)
+
+    assert await service.claim_capture(capture.id, 1) is None
+
+    assert profiles.lookups == []
+    assert repository.embedding_lookups == []
+
+
+def test_the_analyzer_does_not_depend_on_the_database() -> None:
+    # AI の呼び出しの間に、DB を使えないことを、作りで保証する(リポジトリも session も受け取らない)
+    parameters = set(inspect.signature(CaptureAnalyzer.__init__).parameters)
+
+    assert not parameters & {"session", "repository", "profiles"}
+    assert {"classifier", "generator", "embedder"} <= parameters
+
+
+@pytest.mark.asyncio
+async def test_the_analyzer_returns_the_analysis_for_the_input() -> None:
+    analyzer = CaptureAnalyzer(
+        classifier=RecordingClassifier(),
+        generator=FakeClarificationGenerator(),
+        embedder=FakeTextEmbedder(),
+        clock=lambda: NOW,
+    )
+
+    analysis = await analyzer.analyze(_input())
+
+    assert isinstance(analysis, CaptureAnalysis)
+    assert analysis.category == "shopping"
+    assert analysis.route == "shopping"
+    assert analysis.confidence == Decimal("0.9")
+    assert analysis.embedding is not None
+    assert analysis.embedding.vector == one_hot(0)
+
+
+@pytest.mark.asyncio
+async def test_the_analyzer_skips_the_embedding_when_the_content_already_has_one() -> None:
+    embedder = RecordingEmbedder()
+    analyzer = CaptureAnalyzer(
+        classifier=RecordingClassifier(),
+        generator=FakeClarificationGenerator(),
+        embedder=embedder,
+    )
+
+    analysis = await analyzer.analyze(_input(has_same_content_embedding=True))
+
+    assert analysis.embedding is None
+    assert embedder.texts == []
+
+
+@pytest.mark.asyncio
+async def test_the_analyzer_uses_the_timezone_of_the_input_for_a_reminder() -> None:
+    analyzer = CaptureAnalyzer(
+        classifier=FakeCaptureClassifier(),
+        generator=FakeClarificationGenerator(),
+        embedder=FakeTextEmbedder(),
+        clock=lambda: NOW,
+    )
+
+    analysis = await analyzer.analyze(
+        _input(raw_text="明日の 9 時に起こして", timezone="Asia/Tokyo")
+    )
+
+    assert analysis.route == "reminder"
+    assert analysis.scenario is not None
+    assert analysis.scenario.due_at == datetime(2026, 11, 11, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_complete_capture_saves_the_result_and_reports_success() -> None:
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture)
+    service, analyzer = _parts(repository, tokenize=tokenize_text)
+    claimed = await service.claim_capture(capture.id, 1)
+    assert claimed is not None
+    analysis = await analyzer.analyze(claimed)
+
+    completed = await service.complete_capture(claimed, analysis)
+
+    assert completed is True
+    assert repository.capture is not None
+    assert repository.capture.status == CAPTURE_STATUS_COMPLETED
+    assert len(repository.saved_terms) == 1
+
+
+@pytest.mark.asyncio
+async def test_complete_capture_reports_failure_and_saves_nothing_when_the_result_is_stale() -> (
+    None
+):
+    # 遅れて動いた job が、回復で世代が進んだあとに、結果を書こうとした場合
+    capture = _capture()
+    repository = FakeProcessCaptureRepository(capture, lose_completion=True)
+    service, analyzer = _parts(repository, tokenize=tokenize_text)
+    claimed = await service.claim_capture(capture.id, 1)
+    assert claimed is not None
+    analysis = await analyzer.analyze(claimed)
+
+    completed = await service.complete_capture(claimed, analysis)
+
+    assert completed is False
+    assert repository.saved_terms == []
+
+
+@pytest.mark.asyncio
+async def test_release_for_retry_moves_processing_back_to_pending_in_the_same_generation() -> None:
+    capture = _capture(status=CAPTURE_STATUS_PROCESSING, generation=3)
+    repository = FakeProcessCaptureRepository(capture)
+    service, _ = _parts(repository)
+
+    await service.release_for_retry(capture.id, 3)
+
+    assert repository.capture is not None
     assert repository.capture.status == CAPTURE_STATUS_PENDING
+    assert repository.capture.processing_generation == 3
+    assert repository.transitions[-1] == (CAPTURE_STATUS_PROCESSING, CAPTURE_STATUS_PENDING)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "generation"),
+    [
+        (CAPTURE_STATUS_PROCESSING, 2),
+        (CAPTURE_STATUS_COMPLETED, 1),
+        (CAPTURE_STATUS_FAILED, 1),
+    ],
+)
+async def test_release_for_retry_does_not_touch_a_row_it_does_not_own(
+    status: str, generation: int
+) -> None:
+    capture = _capture(status=status, generation=generation)
+    repository = FakeProcessCaptureRepository(capture)
+    service, _ = _parts(repository)
+
+    await service.release_for_retry(capture.id, 1)
+
+    assert repository.capture is not None
+    assert repository.capture.status == status
+    assert repository.capture.processing_generation == generation
 
 
 def _proposal() -> ScenarioProposal:
@@ -694,7 +979,6 @@ async def test_process_capture_does_not_embed_blank_text() -> None:
     await _service(repository, embedder=embedder).process_capture(capture.id, 1)
 
     assert embedder.texts == []
-    assert repository.embedding_lookups == []
     assert repository.embedding is None
 
 
@@ -716,7 +1000,8 @@ async def test_reminder_saves_due_at_and_urgency_score() -> None:
 
 
 @pytest.mark.asyncio
-async def test_non_reminder_does_not_read_the_user_timezone() -> None:
+async def test_non_reminder_reads_the_timezone_once_at_claim_and_does_not_use_it() -> None:
+    # タイムゾーンは、AI の処理の前(claim)に、常に 1 回読む。AI の処理は、DB を使わないため
     capture = _capture(raw_text="牛乳を買う")
     repository = FakeProcessCaptureRepository(capture)
     profiles = FakeProfileRepository()
@@ -725,7 +1010,7 @@ async def test_non_reminder_does_not_read_the_user_timezone() -> None:
 
     assert repository.capture is not None
     assert repository.capture.route == "shopping"
-    assert profiles.lookups == []
+    assert profiles.lookups == [capture.user_id]
     assert repository.scenario is not None
     assert repository.scenario.due_at is None
 

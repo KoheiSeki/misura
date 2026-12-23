@@ -39,7 +39,7 @@
 | --- | --- |
 | worker の自動復旧(A) | **実装済み。** `jobs/recover_stalled_work.py` が、止まった `processing` の Capture と Digest を、世代を上げて outbox に積み直す |
 | ジョブの状態、Dead Letter 相当 | `captures.status` に `pending`、`processing`、`completed`、`failed`(`modules/captures/constants.py`)。`failed` が Dead Letter 相当 |
-| 重複実行への冪等性 | `process_capture`(`modules/captures/service.py`)は、世代の違い、完了済み、失敗済みなら何もせず戻る。`pending` から `processing` に更新できた 1 回だけが進む。embedding は、同じ本文なら作り直さない |
+| 重複実行への冪等性 | `claim_capture`(`modules/captures/service.py`。以前は `process_capture`)は、世代の違い、完了済み、失敗済みなら `None` を返し、job は何もせず終える。`pending` から `processing` に更新できた 1 回だけが進む。embedding は、同じ本文なら作り直さない |
 | リトライと最大試行回数 | arq の `max_tries` と retry の間隔(`jobs/main.py`、`jobs/retry.py`) |
 | Redis を唯一の保存先にしない | outbox(DB)が正で、Redis は配送。enqueue に失敗した行は `pending` のまま、次の cron で再送([22](./22-week4-async-capture.md)) |
 | Pooler の制約 | 38 の 4-2 に決めた |
@@ -61,7 +61,7 @@
 
 - **CSRF:** Server Action の Origin の検証が、使っている Next.js のバージョンで有効か。**未確認**。
 - **Capture ID を、api から worker まで通す Correlation ID にできているか。** **未確認**。
-- **重複した job が来ても結果が変わらないことを、テストで確かめているか。** **未確認**(`process_capture` の分岐のテストの有無)。
+- **重複した job が来ても結果が変わらないことを、テストで確かめているか。** **未確認**(`claim_capture` の分岐のテストは、`tests/test_process_capture_service.py` にある。2026-12-24 に、短い transaction に分けたあとも、同じ振る舞いを確かめた)。
 - **Render の Key Value の永続化と、空になったときの復旧の動作。** 永続化は 5-7 で確認した。空にしたときの復旧の動作は、まだ試していない。
 
 ## 3. 方針の案
@@ -107,7 +107,7 @@
 
 - `pending` から `processing` への更新は、条件付きの 1 文の UPDATE(compare-and-set)なので、同時に 2 つの worker が同じ Capture を進めることは無い。
 - 完了の書き込み(`complete_capture_classification`)は、`processing_generation` を条件に持つ。復旧で世代が上がったあとに、古い worker が遅れて終わっても、`completed is None` で捨てられる(`modules/captures/service.py`)。
-- **担保できないのは、AI の呼び出しの回数。** 呼び出し(Jev、LLM、embedding)のあと、commit の前に worker が止まると、rollback されて `pending` に戻り、`recover_stalled_work` が拾い直し、AI をもう一度呼ぶ。結果は同じだが、費用が二重にかかる。(2026-12-21 訂正: 以前は、AI の呼び出しが、トランザクションの外にあり、`processing` のまま残ると書いた。実際は、状態の更新、AI の呼び出し、完了の書き込みが、1 つのトランザクションの中にある。止まると、更新ごと rollback される。本人の見方(トランザクションと status で担保)が、より正確だった。[41](./41-guide-db-connection-for-pooler.md) の 3-6)
+- **担保できないのは、AI の呼び出しの回数。** 呼び出し(Jev、LLM、embedding)のあと、complete の前に worker が止まると、行は `processing` のまま残り、`recover_stalled_work` が `pending`(世代 +1)に戻して拾い直し、AI をもう一度呼ぶ。結果は同じだが、費用が二重にかかる。(2026-12-24 の更新: 2026-12-21 の訂正で、当時は AI の呼び出しが 1 つのトランザクションの中にあり、止まると `pending` に rollback される、と書いた。トランザクションを分けたあとは、claim が AI の前に commit されるので、止まると `processing` が残る。どちらも、AI の費用が二重にかかる点は同じ。[42](./42-guide-short-capture-transactions.md))
 - 同じ Capture の job が重なっても、`UPDATE` の行ロックが commit まで残るので、後の job は待たされ、状態が変わっているのを見て、何もせずに戻る。
 - 試行回数に上限があるので、二重の費用は、上限までに収まる。**許容する**。AI 使用量の記録(5-4)に、呼び出しごとに残せば、二重の呼び出しも見える。
 
@@ -264,8 +264,8 @@ create index ix_ai_usage_events__user_id_created_at
 
 - **決定(2026-12-20、本人): Free で始める。** Free は、25 MB、接続 50、メモリだけ(再起動で消える)。有料は 10 ドルほど(二次情報)。
 - **Redis が空になっても、再構築できる。** outbox の `pending` に残っているものか、`recover_stalled_work`(10 分動かない行を、5 分ごとに拾う)が拾う。**最悪で 10 分から 15 分の遅れ**で再開する。無料の範囲で始める方針なら、Free でも、この設計に合う。案は、Free で始め、遅れが目立つか、上限に当たったら有料にする(38 の 4-3)。
-- **訂正(2026-12-21):** 上の復旧は、今の実装では、成り立たない場合がある。`recover_stalled_work` は `processing` の行だけを拾うが、`process_capture_job` は、状態の更新から完了まで、1 つのトランザクションで行い、`processing` は他から見えない。Redis が空になって job が失われると、Capture は `pending` のまま残り、誰も拾わない。修正は、[41](./41-guide-db-connection-for-pooler.md) の 3-6。
-- **空になったときの復旧の動作は、まだ試していない。** 本番の前に、Redis を空にして(`FLUSHALL` など)、`pending` と `processing` の Capture が、最終的にすべて `completed` になることを、ステージングで確かめる。確かめたら、手順を運用の文書に残す。
+- **訂正(2026-12-21)と、その解消(2026-12-24):** 以前の実装では、`processing` が他から見えず、Redis が空になると Capture が `pending` のまま残った。トランザクションを分けて、claim を AI の前に commit するようにして、解消した([42](./42-guide-short-capture-transactions.md))。ローカルの統合テストで、回復から `completed` までを確かめた。
+- **実際の worker と Redis で、空になったときの復旧の動作は、まだ試していない。** 本番の前に、Redis を空にして(`FLUSHALL` など)、`pending` と `processing` の Capture が、最終的にすべて `completed` になることを、ステージングで確かめる。確かめたら、手順を運用の文書に残す。
 
 ### 5-8. 38 に反映すること(案)
 

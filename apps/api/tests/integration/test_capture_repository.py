@@ -1127,7 +1127,7 @@ async def test_update_processing_status_touches_updated_at(session: AsyncSession
     updated = await repo.update_processing_status(
         capture_id=capture.id,
         processing_generation=1,
-        expected_status=CAPTURE_STATUS_PENDING,
+        expected_statuses=(CAPTURE_STATUS_PENDING,),
         status=CAPTURE_STATUS_PROCESSING,
     )
 
@@ -1232,13 +1232,13 @@ async def test_a_job_of_the_previous_generation_changes_nothing_after_recovery(
     old_generation = await repo.update_processing_status(
         capture_id=capture.id,
         processing_generation=1,
-        expected_status=CAPTURE_STATUS_PENDING,
+        expected_statuses=(CAPTURE_STATUS_PENDING,),
         status=CAPTURE_STATUS_PROCESSING,
     )
     new_generation = await repo.update_processing_status(
         capture_id=capture.id,
         processing_generation=2,
-        expected_status=CAPTURE_STATUS_PENDING,
+        expected_statuses=(CAPTURE_STATUS_PENDING,),
         status=CAPTURE_STATUS_PROCESSING,
     )
 

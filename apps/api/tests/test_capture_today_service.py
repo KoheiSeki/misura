@@ -8,8 +8,6 @@ import pytest
 from profile_helpers import FakeProfileRepository, as_profile_repository
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.fake_clarification import FakeClarificationGenerator
-from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import FakeTextEmbedder
 from misura.modules.captures.constants import (
     CAPTURE_STATUS_COMPLETED,
@@ -115,8 +113,6 @@ def _service(
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        FakeCaptureClassifier(),
-        FakeClarificationGenerator(),
         FakeTextEmbedder(),
         as_profile_repository(profiles or FakeProfileRepository("Asia/Tokyo")),
         clock=lambda: _NOW,

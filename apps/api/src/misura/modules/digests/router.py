@@ -5,7 +5,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.factory import build_review_summarizer
 from misura.api.dependencies import get_principal
 from misura.api.openapi import problem_responses
 from misura.api.schemas import ApiResponse
@@ -45,7 +44,7 @@ def _get_digest_service(session: AsyncSession = Depends(get_session)) -> DigestS
 
     digests = DigestRepository(session=session)
     captures = CaptureRepository(session=session)
-    return DigestService(digests=digests, captures=captures, summarizer=build_review_summarizer())
+    return DigestService(digests=digests, captures=captures)
 
 
 @router.get(
