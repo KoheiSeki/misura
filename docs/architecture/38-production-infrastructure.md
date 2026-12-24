@@ -89,7 +89,7 @@ api、worker、Supabase の DB、Redis を、**同じリージョン**(または
 
 - アプリは、`asyncpg` で、`pool_size=2`、`max_overflow=3`(1 プロセスあたり、最大 5 接続)。api と worker が別々に持つ。**インスタンス数 x 5 接続**が、Supabase の接続の上限に収まる必要がある。
 - Supabase の接続プーラーには、セッションモードとトランザクションモードがある。トランザクションモードは、prepared statement に対応しない(`asyncpg` では `statement_cache_size=0` が要る。[Supabase の説明](https://supabase.com/docs/guides/troubleshooting/disabling-prepared-statements-qL8lEL))。直接の接続と、セッションモードは、対応する。
-- アプリの DB のロールは `misura_runtime`(必要な表の権限だけ。RLS は使わず、`user_id` を条件に入れる)。本番にも同じロールを作る(`roles.sql`)。**Preview 環境は、本番の DB に接続しない**([09](./09-operations.md))。
+- アプリの DB のロールは `misura_runtime`(必要な表の権限だけ。RLS が効く。api は、transaction の先頭で利用者を設定し、アプリの `user_id` の条件も残す。43)。本番にも同じロールを作る(`roles.sql`)。**Preview 環境は、本番の DB に接続しない**([09](./09-operations.md))。
 
 **決定(2026-12-22、本人): Supabase のプーラーの、セッションモードを使う。アプリ側に、小さなプールを持つ。** 2026-12-20 に、トランザクションモードを決めていたが、変更した。
 
@@ -99,7 +99,7 @@ api、worker、Supabase の DB、Redis を、**同じリージョン**(または
 - **コードの変更(着手の順序の 2b):** `db/engine.py` に `engine_options()` を作る。`pool_size=2`、`max_overflow=3` はそのまま。**`pool_pre_ping=True` を足す**(プーラーや DB の再起動、idle の切断で、プールの接続が死んでいても、次の問い合わせが失敗しない。ローカルで、`pg_terminate_backend` で接続を落として、確かめた)。prepared statement のキャッシュは、既定のまま(切らない)。
 - **migration の適用と `pg_dump`:** 直接の接続か、セッションモードで行う。
 - **トランザクションモードに戻す条件:** 接続の数が足りなくなったとき(プロセスの数が増えたとき)。そのときは、`statement_cache_size=0` などの設定と、`NullPool` が要る。設定は、ガイド 41 の 2-5 と、実験(E1)に記録してある。
-- **RLS との関係:** `set_config('app.user_id', …, true)`(トランザクションの中だけ有効)は、どちらのモードでも漏れない。セッション単位の `SET` は、プールの接続に残るので使わない。
+- **RLS との関係:** `set_config('request.jwt.claims', …, true)`(トランザクションの中だけ有効。policy は `auth.uid()` で読む)は、どちらのモードでも漏れない。セッション単位の `SET` は、プールの接続に残るので使わない。
 - **ローカルの検証:** ローカルの Supabase に、セッションモードのプーラー(ポート 54329)を立て、統合テストで確かめた(同時 60 個のセッションを 3 回、接続の数が上限内、死んだ接続の置き換え)。本番のプーラー(ホスト、ユーザー名の `ref`)は、デプロイの時期に確かめる。
 
 検討したもの: トランザクションモード(2026-12-20 の決定)。接続を最も強く束ねられるが、上のとおり、prepared statement を使えない。接続の管理を 1 か所にしたい、という理由は、今の規模(常駐の 2 プロセス)では、効果が小さい。
@@ -254,7 +254,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 別のレビューを受け、**構成は変えず、運用の信頼性を足す**ことにした。指摘、照合、検討は [39](./39-second-opinion-review.md)。決めたことだけ、ここに残す。
 
-- **RLS を入れる。** api は RLS が効くロール(`misura_runtime`)、worker は RLS を迂回するロール(新しく `misura_worker`)。api は、トランザクションの先頭で `set_config('app.user_id', …, true)` を呼ぶ。設定が無ければ、行は見えない。アプリの `user_id` の条件と、分離のテストも残す。新しい表は、最初から RLS 付きで作る。Supabase のプーラーでのロールの接続は、ローカルで確認した(本番は、デプロイの時期に確かめる)。
+- **RLS を入れる。** api は RLS が効くロール(`misura_runtime`)、worker は RLS を迂回するロール(新しく `misura_worker`)。api は、トランザクションの先頭で `set_config('request.jwt.claims', …, true)` を呼ぶ(policy は `auth.uid()`)。設定が無ければ、行は見えない。アプリの `user_id` の条件と、分離のテストも残す。新しい表は、最初から RLS 付きで作る。Supabase のプーラーでのロールの接続は、ローカルで確認した(本番は、デプロイの時期に確かめる)。
 - **RPO は 24 時間、RTO は 8 時間。無料の範囲で対応する。** Supabase の Free には自動のバックアップが無いので、GitHub Actions の定時実行で毎日 `pg_dump` し、暗号化して Cloudflare R2 に置く。招待の前に、復旧の演習を 1 回する。Free の project が、無操作で止まる(pause)ことに注意する。
 - **運用の見える化。** `/health/pipeline`(outbox の最古の `pending` の経過時間と、長く `processing` の Capture の数。異常なら 5xx)を作る。Sentry の uptime monitor で見て、Sentry の cron monitor に、worker の定期実行が check-in する。どちらも無料の枠(各 1 つ)に収まる。
 - **AI 使用量を、今記録する。** `app.ai_usage_events`(39 の 5-4)。profile に、usage として表示する。記録と表示は、別の PR。
@@ -292,7 +292,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 2 | `/health/live` と `/health/ready` | コード | `feat/health-endpoints` | なし(1 と並行できる) |
 | 2b | プーラー(セッションモード)に対応する DB 接続(`engine_options()`、`pool_pre_ping`)。ローカルのプーラーの設定。api と worker の起動時に engine を作り、終了時に閉じる | コード | `feat/db-connection-for-pooler` | 1。ローカルのプーラーで確認済み(2026-12-22)。本番の URL は、デプロイの時期に |
 | 2b2 | **トランザクション境界の見直し(実装済み、2026-12-24。#26 でマージ。実 worker での確認は、capture と digest の両方を済ませた。42 の E6 と E7)**: capture の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。digest の weekly は、LLM の呼び出しを、接続の外に出す(状態は足さない。復旧は今のままで動く)。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([42](./42-guide-short-capture-transactions.md)) | コード | `refactor/short-capture-transactions` | 2b。設計とテストの案は 42 |
-| 2c | RLS(ロールの分離、`set_config`、ポリシー、分離のテスト)(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
+| 2c | **RLS(実装済み、2026-12-25。ロールの分離、`set_config`、ポリシー、分離のテスト。43)**(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
 | 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`)(4-10) | コード | `feat/correlation-id` | 3 |
 | 4 | 利用者ごとの rate limit(1 分あたり。ライブラリ + Redis)。あわせて、画面で、Vercel Firewall の rate limit と、OpenAI の hard limit と spend alert を設定する(4-9) | コード + 画面 | `feat/rate-limit-and-ai-cost-cap` | なし。Redis(1)。**公開の前に要る** |

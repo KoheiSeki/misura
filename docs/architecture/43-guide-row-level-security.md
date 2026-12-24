@@ -240,13 +240,13 @@ MISURA_WORKER_DATABASE_URL=postgresql+asyncpg://misura_worker_user.pooler-dev:<w
 
 ## 5. 完了の条件
 
-- [ ] `bash scripts/verify_migration.sh` が通る(`rls.verify.sql` を含む)
-- [ ] 単体テストが通る(`tests/test_user_session.py` を含む)
-- [ ] ローカルで、`test_rls_isolation.py` が通る。**既存の統合テストも通る**
-- [ ] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、pytest(`--ignore=tests/integration`)
-- [ ] ローカルの api と worker が、新しいロール(`misura_runtime_user`、`misura_worker_user`)で、動いて、Capture が `completed` まで進む(4-1 の 8)
-- [ ] `get_session` を消し、使っていた試験を書き直した
-- [ ] 38 の 2c の行と、4-2 の「RLS は使わず」を直した
+- [x] `bash scripts/verify_migration.sh` が通る(`rls.verify.sql` を含む)
+- [x] 単体テストが通る(`tests/test_user_session.py` を含む)
+- [x] ローカルで、`test_rls_isolation.py` が通る。**既存の統合テストも通る**
+- [x] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、pytest(`--ignore=tests/integration`)
+- [ ] (api は確認済み。worker は未確認)ローカルの api と worker が、新しいロール(`misura_runtime_user`、`misura_worker_user`)で、動いて、Capture が `completed` まで進む(4-1 の 8)
+- [x] `get_session` を消し、使っていた試験を書き直した
+- [x] 38 の 2c の行と、4-2 の「RLS は使わず」を直した
 - [ ] 本番の Supabase で、BYPASSRLS のロールが作れるか: **デプロイの時期に確かめる**(未確認のまま、記録する)
 
 ## 6. つまずいたときの症状
