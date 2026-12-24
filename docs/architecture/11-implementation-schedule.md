@@ -293,18 +293,18 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 0、1 | 運用の手順と、インフラ構成の決定 | 完了(#23、#24) |
 | 2b | プーラー(セッションモード)に対応する DB 接続。engine の作成と終了を、起動と終了に結ぶ | 完了(#25。ローカルのプーラーで確認) |
 | 2b2 | トランザクション境界の見直し。capture と digest の job を、短い transaction に分け、AI の呼び出しを接続の外に出す。Redis が空でも、回復する | 完了(#26、#27、#28。実際の worker で、capture と digest の両方を確認。[42](./42-guide-short-capture-transactions.md)) |
+| 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | 完了(#30、2026-12-25。api は RLS が効くロール、worker は迂回するロール。api は、実際に起動して確認した。**worker の実機の確認は、未確認**。[43](./43-guide-row-level-security.md)) |
 
 **進行中:**
 
 | 順 | 作業 | 状態 |
 | --- | --- | --- |
-| 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | ガイド(`43-guide-row-level-security.md`。`feat/rls` のブランチにあり、まだマージしていない)と、RED のテストを書いた。実装は、これから |
+| 2 | `/health/live` と `/health/ready` | ガイド([44](./44-guide-health-endpoints.md))と、RED のテストを書いた。実装は、これから |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 
 | 順 | 作業 | ブランチの案 | 先に要るもの |
 | --- | --- | --- | --- |
-| 2 | `/health/live` と `/health/ready`(今あるのは `/api/v1/health` だけ) | `feat/health-endpoints` | なし。2c と並行できる |
 | 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | `feat/structured-logs` | 今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`) | `feat/correlation-id` | 3 |
 | 4 | 利用者ごとの rate limit(1 分あたり)。画面で、OpenAI の上限と spend alert を設定 | `feat/rate-limit-and-ai-cost-cap` | Redis。**公開の前に要る** |
