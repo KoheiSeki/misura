@@ -7,12 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.factory import (
     build_text_embedder,
 )
-from misura.api.dependencies import get_principal
+from misura.api.dependencies import get_principal, get_user_session
 from misura.api.openapi import problem_responses
 from misura.api.schemas import ApiResponse, ApiResponseWithMeta, CursorMeta
 from misura.auth.principal import Principal
 from misura.core.config import get_settings
-from misura.db.session import get_session
 from misura.modules.captures.constants import (
     CAPTURE_SEARCH_MODE_DEFAULT,
     STORED_TERMS_READINESS_TTL,
@@ -47,7 +46,7 @@ _stored_terms_readiness = StoredTermsReadiness(ttl=STORED_TERMS_READINESS_TTL)
 
 
 def _get_capture_service(
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_user_session),
 ) -> CaptureService:
     """リクエストごとに、CaptureService を組み立てる。
 

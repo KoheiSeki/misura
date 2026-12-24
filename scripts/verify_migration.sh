@@ -27,6 +27,15 @@ create role anon;
 create role authenticated;
 create schema auth;
 create table auth.users (id uuid primary key);
+-- Supabase が提供する auth.uid() の写し(2026-12-24 に、ローカルの Supabase 2.x から写した)。
+-- 素の Postgres には無いので、RLS の検証のために、同じ定義を置く
+create function auth.uid() returns uuid language sql stable as $fn$
+  select
+  coalesce(
+    nullif(current_setting('request.jwt.claim.sub', true), ''),
+    (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
+  )::uuid
+$fn$;
 create schema extensions;
 SQL
 
