@@ -5,11 +5,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.api.dependencies import get_principal
+from misura.api.dependencies import get_principal, get_user_session
 from misura.api.openapi import problem_responses
 from misura.api.schemas import ApiResponse
 from misura.auth.principal import Principal
-from misura.db import get_session
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.constants import (
     DIGEST_LIST_DEFAULT_LIMIT,
@@ -27,7 +26,7 @@ from misura.modules.digests.types import (
 router = APIRouter(prefix="/digest-reports", tags=["digest-reports"])
 
 
-def _get_digest_service(session: AsyncSession = Depends(get_session)) -> DigestService:
+def _get_digest_service(session: AsyncSession = Depends(get_user_session)) -> DigestService:
     """リクエストごとに、DigestService を組み立てる。
 
     一覧と retry は、要約を作らない。それでも `summarizer` を渡すのは、service が

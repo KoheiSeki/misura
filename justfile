@@ -4,11 +4,17 @@ install:
     corepack pnpm install --frozen-lockfile
     uv sync --project apps/api --frozen --python 3.14
 
+# api は RLS が効くロール、worker は RLS を迂回するロールで接続する(docs/architecture/43)。
+# .env.local の MISURA_API_DATABASE_URL と MISURA_WORKER_DATABASE_URL を、MISURA_DATABASE_URL に当てる。
 dev-api:
-    cd apps/api && uv run uvicorn misura.api.main:app --reload --port 8000
+    cd apps/api && set -a && . ./.env.local && set +a && \
+    MISURA_DATABASE_URL="$MISURA_API_DATABASE_URL" \
+    uv run uvicorn misura.api.main:app --reload --port 8000
 
 dev-worker:
-    cd apps/api && uv run arq misura.jobs.main.WorkerSettings
+    cd apps/api && set -a && . ./.env.local && set +a && \
+    MISURA_DATABASE_URL="$MISURA_WORKER_DATABASE_URL" \
+    uv run arq misura.jobs.main.WorkerSettings
 
 test-api:
     cd apps/api && uv run pytest
