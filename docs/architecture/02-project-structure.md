@@ -77,7 +77,6 @@ misura/
 ├── .github/
 │   ├── pull_request_template.md
 │   └── workflows/
-├── .env.example
 ├── .python-version
 ├── CONTRIBUTING.md
 ├── README.md

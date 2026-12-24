@@ -12,11 +12,18 @@ Misura is an everyday copilot built as a modular monolith. Next.js owns UI and t
 ## Local development
 
 ```sh
-cp .env.example .env
+cp apps/api/.env.example apps/api/.env.local
+cp apps/web/.env.example apps/web/.env.local
 corepack pnpm install --frozen-lockfile
 uv sync --project apps/api --frozen --python 3.14
 docker compose up --build
 ```
+
+Environment files live next to each app: `apps/api/.env.local` is read by the
+api and the worker (run from `apps/api`), and `apps/web/.env.local` by the web
+app. There is no repository-root `.env`. `docker compose` falls back to the
+defaults written in `docker-compose.yml` unless the variables are exported in
+your shell.
 
 Or run `pnpm dev:web` and `uv run --project apps/api uvicorn misura.api.main:app --reload --port 8000` separately. See `docs/architecture` for the approved system design.
 
