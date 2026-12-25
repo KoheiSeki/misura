@@ -1,7 +1,8 @@
 -- outbox_events の correlation ID(request_id、trace_id)の検証。CI の database job が、
 -- 全 migration のあとに流す。migration を足す前は、失敗する(RED)。
 
--- 1. 列がある。text で、NULL を許す(古い行と、request id を持たない定期バッチ起因の行のため)
+-- 1. 列がある。text。request_id は NULL を許す(request id を持たない、定期バッチ起因の行のため)。
+--    trace_id は NULL を許さない(どの行も、必ず trace id を持つ)
 do $verify$
 declare
   col record;
@@ -16,8 +17,11 @@ begin
     if col.data_type <> 'text' then
       raise exception '% の型が text でない: %', col.column_name, col.data_type;
     end if;
-    if col.is_nullable <> 'YES' then
-      raise exception '% が NULL を許さない', col.column_name;
+    if col.column_name = 'request_id' and col.is_nullable <> 'YES' then
+      raise exception 'request_id が NULL を許さない';
+    end if;
+    if col.column_name = 'trace_id' and col.is_nullable <> 'NO' then
+      raise exception 'trace_id が NULL を許す';
     end if;
   end loop;
 
@@ -60,18 +64,44 @@ insert into auth.users (id) values ('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
 insert into app.captures (id, user_id, raw_text, idempotency_key, request_hash) values
   ('0198f0c2-7c1a-7000-8000-00000000000c', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'C の本文', 'key-for-c-0001', repeat('c', 64));
 
--- 通る: 両方あり、両方なし、trace_id だけ(定期バッチ起因)
+-- 通る: 両方あり、trace_id だけ(定期バッチ起因)。trace_id を省くと、既定値が入る
 insert into app.outbox_events
   (id, user_id, aggregate_type, aggregate_id, event_type, processing_generation, request_id, trace_id)
 values
   ('0198f0c2-7c1a-7000-8000-0000000000c1', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'capture',
    '0198f0c2-7c1a-7000-8000-00000000000c', 'capture.processing_requested', 1,
    'request-abc.1_2', '4bf92f3577b34da6a3ce929d0e0e4736'),
-  ('0198f0c2-7c1a-7000-8000-0000000000c2', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'capture',
-   '0198f0c2-7c1a-7000-8000-00000000000c', 'capture.processing_requested', 2, null, null),
   ('0198f0c2-7c1a-7000-8000-0000000000c3', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'capture',
    '0198f0c2-7c1a-7000-8000-00000000000c', 'capture.processing_requested', 3,
    null, '0af7651916cd43dd8448eb211c80319c');
+
+insert into app.outbox_events
+  (id, user_id, aggregate_type, aggregate_id, event_type, processing_generation)
+values
+  ('0198f0c2-7c1a-7000-8000-0000000000c2', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'capture',
+   '0198f0c2-7c1a-7000-8000-00000000000c', 'capture.processing_requested', 2);
+
+do $verify$
+declare
+  filled text;
+begin
+  select trace_id into filled from app.outbox_events
+   where id = '0198f0c2-7c1a-7000-8000-0000000000c2';
+  if filled is null or filled !~ '^[0-9a-f]{32}$' then
+    raise exception '省いた trace_id に、32 桁の既定値が入らなかった: %', filled;
+  end if;
+  begin
+    insert into app.outbox_events
+      (id, user_id, aggregate_type, aggregate_id, event_type, processing_generation, trace_id)
+    values
+      (gen_random_uuid(), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'capture',
+       '0198f0c2-7c1a-7000-8000-00000000000c', 'capture.processing_requested', 9, null);
+    raise exception 'trace_id が NULL の行が通った';
+  exception when not_null_violation then
+    null;
+  end;
+end
+$verify$;
 
 -- 通らない: request_id が 65 文字、空文字、trace_id が大文字、短い、16 進でない
 do $verify$
@@ -95,7 +125,7 @@ begin
       values
         (gen_random_uuid(), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'capture',
          '0198f0c2-7c1a-7000-8000-00000000000c', 'capture.processing_requested', generation,
-         bad.request_id, bad.trace_id);
+         bad.request_id, coalesce(bad.trace_id, repeat('a', 32)));
       raise exception '形の合わない値が通った: request_id=%, trace_id=%', bad.request_id, bad.trace_id;
     exception when check_violation then
       null;

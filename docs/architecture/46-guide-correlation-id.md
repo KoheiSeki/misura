@@ -92,10 +92,12 @@ HTTP 起因
 
 ### 2-4. DB に、ID を保存する
 
-- 型は、`text`、NULL 可。`request_id` は、`[A-Za-z0-9._-]{1,64}`(3 の検証済み)。`trace_id` は、32 桁の小文字の 16 進(3 で作る)。`uuid` 型にしないのは、`request_id` が、UUID とは限らないため(クライアントが、検証を通る任意の文字列を送れる)。
-- **既存の行は、NULL のまま**。埋め戻さない(元の ID は、もう分からない)。
-- **安全な変更。** NULL 可の列を、既定値なしで足すだけなので、PostgreSQL は、表を書き換えない(短い排他ロックだけ)。RLS の policy は、行の持ち主(`user_id`)だけを見るので、変えない。権限は、表に対して付いているので、列の追加で、変えなくてよい(`misura_worker` と `misura_runtime` に付与済み)。
-- 検査の制約を付ける: `char_length(request_id) between 1 and 64`、`trace_id ~ '^[0-9a-f]{32}$'`(NULL は通る)。アプリが、検証して入れるが、**DB も、守る**(後から、別の経路で書いても、形が崩れない)。
+- 型は、どちらも `text`。`request_id` は、`[A-Za-z0-9._-]{1,64}`(3 の検証済み)。`trace_id` は、32 桁の小文字の 16 進(3 で作る)。`uuid` 型にしないのは、`request_id` が、UUID とは限らないため(クライアントが、検証を通る任意の文字列を送れる)。
+- **`request_id` は NULL 可、`trace_id` は NOT NULL。** `request_id` は、HTTP のリクエストが無い、定期バッチ起因の行で、無い。`trace_id` は、HTTP でも、定期バッチでも、必ずある(api は、`request_context` が必ず作り、cron は、実行の始めに作る)。**どの行も、`trace_id` で辿れる**、という性質を、DB が守る。
+- **文脈が無い書き込みは、その行が、新しい trace の始まりになる。** アプリは、bind された `trace_id` が無ければ、`new_trace_id()` で作る(3-1 の mixin)。アプリを通さない書き込み(SQL を直接流す)は、DB の既定値(`replace(gen_random_uuid()::text, '-', '')`、32 桁の小文字の 16 進)が作る。
+- **既存の行は、列を足すときに、行ごとに別の値が入る**(既定値が、行ごとに評価される)。元の ID は、もう分からないので、意味のある値ではない。ただ、NOT NULL を守るために要る。
+- **安全な変更。** 行ごとに違う既定値なので、列の追加で、表を書き換える。outbox は小さい表で、短い排他ロックで済む。RLS の policy は、行の持ち主(`user_id`)だけを見るので、変えない。権限は、表に対して付いているので、列の追加で、変えなくてよい(`misura_worker` と `misura_runtime` に付与済み)。
+- 検査の制約を付ける: `char_length(request_id) between 1 and 64`、`trace_id ~ '^[0-9a-f]{32}$'`(`request_id` の NULL は通る)。アプリが、検証して入れるが、**DB も、守る**(後から、別の経路で書いても、形が崩れない)。
 
 ## 3. 設計
 
@@ -103,7 +105,7 @@ HTTP 起因
 
 **全体。**
 
-1. `app.outbox_events` に、`request_id text`、`trace_id text`(NULL 可)を足す(migration)。
+1. `app.outbox_events` に、`request_id text`(NULL 可)、`trace_id text`(NOT NULL、既定値あり)を足す(migration)。
 2. **outbox の行は、INSERT のときに、その時点の contextvars から、`request_id` と `trace_id` を、列の既定値として受け取る**。repository の 6 か所は、変えない。HTTP の経路では、`request_context` が bind した値。cron の経路では、`job_context` が bind した値。既定値の仕組みは、`CorrelationMixin`(下の表)。
 3. relay は、読んだ行の `request_id` と `trace_id` を、`enqueue_job` の kwargs で、job に渡す。
 4. job の関数は、kwargs を受け取り、`job_context` で、`job_name`、`request_id`、`trace_id` を bind する。
@@ -116,18 +118,20 @@ HTTP 起因
 | `Correlation`、`bind_correlation()`、`current_correlation()`、`new_trace_id()` | `core/correlation.py`(新) | **書く側と読む側を、1 つの module に置く。** contextvars の名前(`"request_id"`、`"trace_id"` の文字列)を、この module の中に閉じ込める。`Correlation` は、`request_id: str \| None` と `trace_id: str \| None` を持つ、凍結した dataclass。`bind_correlation(request_id, trace_id)` は、`None` でない値だけを `bind_contextvars` する。`current_correlation()` は、`get_contextvars()` から、2 つを読む(無ければ `None`)。`new_trace_id()` は、`uuid4().hex`。3 の `request_context` と、`job_context` は、`bind_contextvars` の代わりに、`bind_correlation` を呼ぶ |
 | `CorrelationMixin` | `db/correlation.py`(新) | `request_id` と `trace_id` の 2 つの列を持つ、モデルの mixin。**各列の `default=` に、`current_correlation()` を読む関数を置く**(INSERT のときに、SQLAlchemy が呼ぶ。`processing_generation` の `default=1` と同じ仕組み)。`OutboxModel(CorrelationMixin, Base)` にする。**4b の `ai_usage_events` など、ID で引きたい次の表も、同じ mixin で足りる** |
 | `job_context(job_name, *, request_id, trace_id)` | `jobs/job_logging.py` | `contextmanager`。`trace_id` が `None` なら、`new_trace_id()` で作る。`clear_contextvars()` し、`bind_contextvars(job_name=...)` と `bind_correlation(request_id, trace_id)`(`None` の `request_id` は bind しない)。`finally` で `clear_contextvars()` |
-| `OutboxEvent.request_id`、`OutboxEvent.trace_id` | `modules/outbox/types.py` | relay が読む項目に足す(`str \| None`)。`_to_outbox_event` で、詰める |
+| `OutboxEvent.request_id`、`OutboxEvent.trace_id` | `modules/outbox/types.py` | relay が読む項目に足す(`request_id: str \| None`、`trace_id: str`)。`_to_outbox_event` で、詰める |
 
 **outbox の行を足す 6 か所は、変えない。** `OutboxModel(...)` に、ID を渡さなくても、INSERT のときに、既定値が入る。
 
 ```python
 class CorrelationMixin:
     request_id: Mapped[str | None] = mapped_column(default=lambda: current_correlation().request_id)
-    trace_id: Mapped[str | None] = mapped_column(default=lambda: current_correlation().trace_id)
+    trace_id: Mapped[str] = mapped_column(
+        default=lambda: current_correlation().trace_id or new_trace_id()
+    )
 ```
 
 - repository は、リクエストの文脈を知らない(責務は、DB への書き込みのまま)。依存は、`CorrelationMixin` の 1 か所に集まる。
-- 明示して渡した値は、既定値に勝つ(必要なら、引数で渡す形に、後から変えられる)。**`None` を明示して渡しても、既定値が入る**(ORM は、`None` を「未設定」と同じに扱う。9 の実験 2)。NULL にしたいときは、bind しなければよい。
+- 明示して渡した値は、既定値に勝つ(必要なら、引数で渡す形に、後から変えられる)。**`None` を明示して渡しても、既定値が入る**(ORM は、`None` を「未設定」と同じに扱う。9 の実験 2)。`request_id` を NULL にしたいときは、bind しなければよい。`trace_id` は、bind が無ければ、新しい値が入る(NULL にはならない)。
 
 **relay。**
 
@@ -175,6 +179,7 @@ async def process_capture_job(
 | D | Capture と digest の行にも、ID を保存する(回復のとき、元の ID を、引き継げる) | 列が増える。「どの ID を、何のために持つか」(作成時か、最新の依頼か)が、曖昧になる。今回の目的(ログを辿る)には、outbox だけで足りる。必要になったら、別の作業で足す |
 | E | job の `_job_id` に、ID を埋め込む | `_job_id` は、重複の防止に使っている(`outbox:<id>`)。意味を混ぜると、重複の判定が、壊れうる |
 | F | outbox に、JSON の列(`context`)を 1 つ足す | 項目が増えるたびに、migration が要らない。だが、形が決まらず、検査の制約を付けにくい。今は、項目が 2 つで、列で足りる |
+| H | `trace_id` も、NULL 可にする(最初の案) | 文脈が無い書き込みが、黙って NULL になり、その行の job は、元の操作から辿れない。relay と job に、「ID が無い」場合の分岐が残る。NOT NULL にして、文脈が無いときは、新しい trace を作る方が、どの行も辿れて、型も簡単(`trace_id: str`)。代わりに、「文脈の bind を忘れた」ことは、NULL では、見えなくなる(新しい trace の行として、現れる) |
 | G | `runId` を、定期バッチの実行ごとに作る(38 の元の案) | HTTP 起因の `traceId` と、別の名前になる。ログを引くとき、どちらを使うか迷う。`traceId` で統一する |
 
 ### 3-3. 振る舞いの変化
@@ -183,7 +188,7 @@ async def process_capture_job(
 - **ログに、`requestId`、`traceId`、`jobName` が、job の全てのログに付く。** `request_context` が、api のログに付けているのと、同じ形。
 - **定期バッチの cron は、実行のたびに、`trace_id` を作る。** relay は、5 秒ごとなので、1 日に約 17,000 個。作るのは `uuid4().hex` の 1 つで、負荷は無視できる。ログは、失敗したときと、回復したときだけなので、行は増えない。
 - **DB に、列が 2 つ増える。** 行あたり、最大でも 100 バイト程度(`request_id` は 64 文字まで、`trace_id` は 32 文字)。行数は、Capture と digest の数に比例するので、影響は小さい。
-- **古い outbox の行と、古い Redis の job は、ID が無いまま動く。** job の `trace_id` は、`None` なら、job の始めに、新しく作る。つまり、**job のログには、必ず `traceId` が付く**。
+- **outbox の行は、必ず `trace_id` を持つ。** 既存の行には、migration が、行ごとに別の値を入れる(元の ID は、もう分からない)。**この変更の前に、Redis に積まれた job**(kwargs が無い)は、そのまま動き、job の始めに、新しい `trace_id` が作られる。つまり、**job のログには、必ず `traceId` が付く**。
 - **デプロイの順番(デプロイを再開したときのため)。** migration を、先に流す(列が、先に要る)。その後に、api と worker を更新する。**relay と job の関数は、同じ worker のプロセスにある**ので、通常は、同時に入れ替わる。入れ替えの間に、**旧い worker が、新しい relay の job(kwargs 付き)を受け取ると、`TypeError` で失敗する**。worker は 1 つで、入れ替えが短く、失敗した job は再試行されるので、許容できる。デプロイが決まったら、再確認する(未確認)。
 - **未確認:** `recover_stalled_work` が、元の ID を失うことの、運用への影響(3-2 の案 D)。
 
@@ -193,7 +198,7 @@ async def process_capture_job(
 
 1. **ブランチ:** `feat/correlation-id`(作成済み)。
 2. **RED のテスト(私が書いた):** 4-2 のとおり。
-3. **migration(あなた):** `supabase/migrations/<日時>_outbox_correlation_ids.sql`。`alter table app.outbox_events add column request_id text, add column trace_id text` と、2-4 の検査の制約(`ck_outbox_events__request_id`、`ck_outbox_events__trace_id`)。権限と RLS は、変えない。確かめ: `bash scripts/verify_migration.sh`(Docker が要る。CI と同じ)。ローカルの DB への適用は、`supabase migration up`(使えなければ、[43](./43-guide-row-level-security.md) の 4-3 のとおり、`docker exec -i supabase_db_misura psql -U postgres < <ファイル>`)。`supabase db reset` は、使わない。
+3. **migration(あなた):** `supabase/migrations/<日時>_outbox_correlation_ids.sql`。`alter table app.outbox_events add column request_id text, add column trace_id text not null default replace(gen_random_uuid()::text, '-', '')` と、2-4 の検査の制約(`ck_outbox_events__request_id`、`ck_outbox_events__trace_id`)。権限と RLS は、変えない。確かめ: `bash scripts/verify_migration.sh`(Docker が要る。CI と同じ)。ローカルの DB への適用は、`supabase migration up`(使えなければ、[43](./43-guide-row-level-security.md) の 4-3 のとおり、`docker exec -i supabase_db_misura psql -U postgres < <ファイル>`)。`supabase db reset` は、使わない。
 4. **共通の部品(あなた):** `core/correlation.py` に `Correlation`、`bind_correlation()`、`current_correlation()`、`new_trace_id()`。`api/main.py` の `request_context` は、`bind_contextvars(request_id=..., trace_id=...)` を `bind_correlation(...)` に、`uuid4().hex` を `new_trace_id()` に替える(動きは変わらない)。確かめ: `tests/test_correlation.py` と、既存の `test_request_logging.py`。
 5. **mixin と、outbox の型(あなた):** `db/correlation.py` に `CorrelationMixin`。`OutboxModel` を `OutboxModel(CorrelationMixin, Base)` にする。`OutboxEvent` に `request_id` と `trace_id` を足し、`_to_outbox_event` で詰める。確かめ: 4-2 の、mixin の統合テスト。
 6. **outbox を足す 6 か所:** **変えない。** 4-2 の統合テストで、6 つの経路すべてで、ID が入ることを確かめる。
@@ -204,7 +209,7 @@ async def process_capture_job(
 
 ### 4-2. テスト(書いた。2026-12-26)
 
-新しい単体テスト 31 件(4 ファイル)と、追従と追加の 6 件(`test_relay_outbox_events.py`)、統合テスト 12 件、SQL の検証 1 ファイル。
+新しい単体テスト 31 件(4 ファイル)と、追従と追加の 6 件(`test_relay_outbox_events.py`)、統合テスト 13 件、SQL の検証 1 ファイル。
 
 | ファイル | テスト | 確かめること |
 | --- | --- | --- |
@@ -212,9 +217,9 @@ async def process_capture_job(
 | `tests/test_job_context.py`(9 件) | `job_context` | 中のログに、`jobName`、`traceId`、`requestId` が付く。`trace_id=None` なら、新しい 32 桁。実行ごとに別の値。`request_id=None` なら、`requestId` が出ない。中で読める。抜けたら空。例外でも空。前の job の値が、入ってこない。`job_name=` の明示が勝つ |
 | `tests/test_job_correlation.py`(10 件) | `process_capture_job`、`generate_digest_report_job` | 渡した ID が、実行の間だけ、ログと contextvars にある。kwargs が無い古い job も動き、`traceId` が付く(`requestId` は出ない)。定期バッチ起因(`request_id=None`)は、`traceId` だけ。再試行になる失敗と、最終試行の失敗の、どちらのログにも ID が付き、後始末(`release_for_retry`、`mark_processing_failed`)も、同じ ID の中で動く。成功でも失敗でも、終わったら空。前の job の値が、次の job に残らない |
 | `tests/test_cron_correlation.py`(4 件) | `recover_stalled_work`、`run_daily_digest`、relay | 実行ごとに、新しい `trace_id`(`request_id` は無し)。1 回の実行の中では、2 つの回復が、同じ値。実行が違えば、別の値。失敗しても、空に戻る。relay は、自身の実行には新しい `trace_id` を使い、job には、行に保存された、元の ID を渡す |
-| `tests/test_relay_outbox_events.py`(追従 4 件、追加 2 件) | relay | `enqueue_job` の kwargs に、`request_id` と `trace_id` が入る。ID を持たない行は `None`。enqueue の失敗のログに、行の ID が出る |
-| `tests/integration/test_outbox_correlation.py`(12 件) | `CorrelationMixin`、outbox の 6 つの経路 | bind していれば、Capture の作成、再実行、止まった Capture の回復、digest の再実行、止まった digest の再予約で、outbox の行に ID が入る。bind していなければ NULL。trace_id だけ bind すれば、request_id は NULL。明示した値は、既定値に勝つ。DB が、形の違う値(65 文字、空文字、大文字の trace_id、短い、16 進でない)を拒否する |
-| `supabase/tests/outbox_correlation.verify.sql` | migration | 2 つの列がある(`text`、NULL 可)。RLS の有効、`outbox_events_owner` の policy、`misura_worker` の書き込み権限、`anon` と `authenticated` の拒否が、変わっていない。形の合う値は通り、合わない値は、検査の制約が拒否する |
+| `tests/test_relay_outbox_events.py`(追従 4 件、追加 2 件) | relay | `enqueue_job` の kwargs に、`request_id` と `trace_id` が入る。`request_id` を持たない行(定期バッチ起因)は `None`。enqueue の失敗のログに、行の ID が出る |
+| `tests/integration/test_outbox_correlation.py`(13 件) | `CorrelationMixin`、outbox の 6 つの経路 | bind していれば、Capture の作成、再実行、止まった Capture の回復、digest の再実行、止まった digest の再予約で、outbox の行に ID が入る。bind していなければ、`request_id` は NULL で、`trace_id` は新しい 32 桁。trace_id だけ bind すれば、request_id は NULL。明示した値は、既定値に勝つ。DB が、形の違う値(65 文字、空文字、大文字の trace_id、短い、16 進でない)を拒否する。SQL を直接流して、`trace_id` を省けば、DB の既定値が入り、NULL は拒否される |
+| `supabase/tests/outbox_correlation.verify.sql` | migration | 2 つの列がある(`text`。`request_id` は NULL 可、`trace_id` は NOT NULL)。RLS の有効、`outbox_events_owner` の policy、`misura_worker` の書き込み権限、`anon` と `authenticated` の拒否が、変わっていない。形の合う値は通る。`trace_id` を省くと、32 桁の既定値が入り、NULL は拒否される。形の合わない値は、検査の制約が拒否する |
 
 **流し方。**
 
@@ -231,7 +236,7 @@ async def process_capture_job(
 - `test_relay_outbox_events.py`: **書き直した**(4-2)。`_event` が、`request_id` と `trace_id` を持つ `OutboxEvent` を作り、`enqueue_job` の期待が、`{"request_id": ..., "trace_id": ..., "_job_id": ...}` になった。
 - `test_process_capture_job.py`、`test_generate_digest_report_job.py`: 変えない。job の呼び出しは、kwargs が任意なので、通る(試作で確認)。
 - `test_recover_stalled_work.py`、`test_run_daily_digest.py`、`test_digest_schedule.py`: 変えない。repository の fake の呼び出しは、案 A' で、変わらない(試作で確認)。
-- 統合テストの `test_capture_repository.py`、`test_digest_repository.py`: 変えない(列が NULL 可で、`CorrelationMixin` の既定値が入るだけ)。試作で、65 件が通った。
+- 統合テストの `test_capture_repository.py`、`test_digest_repository.py`: 変えない(`CorrelationMixin` の既定値が入るだけ。文脈が無くても、`trace_id` は作られる)。試作で、65 件が通った。
 - `test_request_logging.py`: 変えない。`request_context` を `bind_correlation` に替えても、動きは同じ。
 
 ## 5. 完了の条件
@@ -258,7 +263,8 @@ async def process_capture_job(
 | job のログの `traceId` が、api のログと違う | relay が、行の `trace_id` ではなく、relay の実行の `trace_id` を渡している | `event.trace_id` を渡す(3-1) |
 | 別の job のログに、前の job の `requestId` が付く | `finally` の `clear_contextvars()` が無い | `job_context` の `finally` を確かめる |
 | ログに、`requestId` が `null` で出る | `None` を、そのまま bind している | `None` のときは、bind しない(3-1 の `job_context`) |
-| migration で、`check constraint ... violated by some row` | 既存の行に値が入っている(通常は、無い) | 列を足すだけの migration なので、新しい列は NULL。制約の条件の書き方を見る |
+| migration で、`check constraint ... violated by some row` | 既存の行の `trace_id` が、32 桁の小文字の 16 進でない | 既定値の式を見る。`replace(gen_random_uuid()::text, '-', '')` は、32 桁の小文字の 16 進になる |
+| INSERT が、`null value in column "trace_id" violates not-null constraint` で失敗する | `trace_id` に、NULL を明示して渡した(SQL を直接流した)。または、migration の前の DB に、新しいアプリを動かした | 省けば、DB の既定値が入る。migration を、先に流す(3-3 のデプロイの順番) |
 
 ## 7. 用語集
 
@@ -304,8 +310,9 @@ async def process_capture_job(
 **実験 4(使い捨ての試作の実装)。** 別の作業ツリーに、`core/correlation.py`、`db/correlation.py`(mixin)、`OutboxModel` と `OutboxEvent` の変更、relay、job の 4 つの関数と cron の 3 つの `job_context`、`request_context` の `bind_correlation` を書いて、4-2 のテストを流した。**試作は、リポジトリに入れていない。作業ツリーは、消した。**
 
 - 単体テスト: 新しい 31 件と、`test_relay_outbox_events.py` の 6 件が、すべて通った。既存の単体テストも、すべて通った(ruff と ty も通った)。
-- 統合テスト: ローカルの Supabase の Postgres に、**使い捨てのデータベース**(本物のスキーマの写しに、migration の列と制約を足したもの)を作って流した。新しい 12 件が通り、既存の `test_capture_repository.py` と `test_digest_repository.py`(65 件)も通った。確認のあと、データベースは削除した(開発用の DB は、変えていない)。**`test_rls_isolation.py` は、api と worker のロールの URL(本物のデータベース)に接続するので、この確認の対象外。**
+- 統合テスト: ローカルの Supabase の Postgres に、**使い捨てのデータベース**(本物のスキーマの写しに、migration の列と制約を足したもの)を作って流した。新しい 13 件が通り、既存の `test_capture_repository.py` と `test_digest_repository.py`(65 件)も通った。確認のあと、データベースは削除した(開発用の DB は、変えていない)。**`test_rls_isolation.py` は、api と worker のロールの URL(本物のデータベース)に接続するので、この確認の対象外。**
 - SQL の検証: ローカルの DB で、1 つの transaction の中に、migration の案(列と制約)を流して、`outbox_correlation.verify.sql` を流した。通った。そのあと rollback して、DB は、変えていない。
+- **`trace_id` を NOT NULL に変えた後(同じ日)も、同じ確認をやり直した。** migration の案は `trace_id text not null default replace(gen_random_uuid()::text, '-', '')`。単体テストは、すべて通った(ruff と ty も)。統合テストは、新しい 13 件と、既存の 65 件が通った。SQL の検証も通った。
 - 試作は、**テストが満たせることの確認**で、設計の良し悪しの確認ではない。実装は、あなたが書く。
 - PostgreSQL(asyncpg)の非同期の session で、`CorrelationMixin` の既定値が、期待どおりに入ることも、この統合テストで確かめられた。
 

@@ -4,6 +4,7 @@ repository の 6 つの経路は、ID を引数で受け取らない。`Correlat
 ときに、contextvars から読む(ガイド 46 の 3-1)。
 """
 
+import re
 from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4, uuid7
@@ -145,7 +146,8 @@ async def test_creating_a_capture_stores_the_current_ids_in_its_outbox_row(
 
 
 @pytest.mark.integration
-async def test_the_ids_are_null_when_nothing_is_bound(session: AsyncSession) -> None:
+async def test_a_new_trace_id_is_made_when_nothing_is_bound(session: AsyncSession) -> None:
+    # trace id は、必ずある。文脈が無い書き込みは、その行が、新しい trace の始まりになる
     user_id = uuid4()
     outbox_id = uuid7()
     await _insert_auth_user(session, user_id)
@@ -154,7 +156,7 @@ async def test_the_ids_are_null_when_nothing_is_bound(session: AsyncSession) -> 
 
     row = await _outbox(session, outbox_id)
     assert row.request_id is None
-    assert row.trace_id is None
+    assert re.fullmatch(r"[0-9a-f]{32}", row.trace_id)
 
 
 @pytest.mark.integration
@@ -324,3 +326,33 @@ async def test_the_database_rejects_ids_of_the_wrong_shape(
                 )
             )
             await session.flush()
+
+
+@pytest.mark.integration
+async def test_the_database_fills_a_missing_trace_id_and_rejects_null(
+    session: AsyncSession,
+) -> None:
+    # アプリを通さない書き込み(SQL を直接流す)でも、trace id は、必ずある
+    user_id = uuid4()
+    await _insert_auth_user(session, user_id)
+    capture_id = await _create_capture(CaptureRepository(session), user_id, outbox_id=uuid7())
+    outbox_id = uuid7()
+    insert = (
+        "INSERT INTO app.outbox_events "
+        "(id, user_id, aggregate_type, aggregate_id, event_type, processing_generation{columns}) "
+        "VALUES (:id, :user_id, 'capture', :aggregate_id, "
+        "'capture.processing_requested', 2{values})"
+    )
+    params = {"id": outbox_id, "user_id": user_id, "aggregate_id": capture_id}
+
+    await session.execute(text(insert.format(columns="", values="")), params)
+
+    row = await _outbox(session, outbox_id)
+    assert row.request_id is None
+    assert re.fullmatch(r"[0-9a-f]{32}", row.trace_id)
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                text(insert.format(columns=", trace_id", values=", NULL")),
+                {**params, "id": uuid7()},
+            )

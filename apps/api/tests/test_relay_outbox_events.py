@@ -57,7 +57,7 @@ def _event(
     generation: int = 1,
     aggregate_type: str = "capture",
     request_id: str | None = _REQUEST_ID,
-    trace_id: str | None = _TRACE_ID,
+    trace_id: str = _TRACE_ID,
 ) -> OutboxEvent:
     return OutboxEvent(
         id=uuid7(),
@@ -198,22 +198,24 @@ async def test_relay_logs_the_target_job_of_a_failed_digest_event(
 
 
 @pytest.mark.asyncio
-async def test_relay_passes_none_for_an_event_without_ids(
+async def test_relay_passes_no_request_id_for_a_scheduled_event(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # この変更の前に作られた行と、request id を持たない定期バッチ起因の行
-    old_event = _event(request_id=None, trace_id=None)
+    # request id を持たない、定期バッチ起因の行。trace id は、必ずある
+    scheduled_capture = _event(request_id=None)
     scheduled_event = _event(aggregate_type="digest_report", request_id=None)
-    repository = FakeOutboxRepository([old_event, scheduled_event])
-    redis = FakeRedis({old_event.aggregate_id: object(), scheduled_event.aggregate_id: object()})
+    repository = FakeOutboxRepository([scheduled_capture, scheduled_event])
+    redis = FakeRedis(
+        {scheduled_capture.aggregate_id: object(), scheduled_event.aggregate_id: object()}
+    )
     _patch_repository(monkeypatch, repository)
 
     await relay_module.relay_outbox_events({"redis": redis})
 
     assert redis.calls[0][2] == {
         "request_id": None,
-        "trace_id": None,
-        "_job_id": f"outbox:{old_event.id}",
+        "trace_id": _TRACE_ID,
+        "_job_id": f"outbox:{scheduled_capture.id}",
     }
     assert redis.calls[1][2] == {
         "request_id": None,
