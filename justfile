@@ -9,7 +9,7 @@ install:
 dev-api:
     cd apps/api && set -a && . ./.env.local && set +a && \
     MISURA_DATABASE_URL="$MISURA_API_DATABASE_URL" \
-    uv run uvicorn misura.api.main:app --reload --port 8000
+    uv run uvicorn misura.api.main:app --reload --port 8000 --no-access-log
 
 dev-worker:
     cd apps/api && set -a && . ./.env.local && set +a && \

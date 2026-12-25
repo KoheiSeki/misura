@@ -26,6 +26,9 @@ class Settings(BaseSettings):
         env_prefix="MISURA_", env_file=(".env", ".env.local"), extra="ignore"
     )
 
+    environment: str = "local"
+    release: str = "unknown"
+
     supabase_url: str = "https://example.supabase.co"
     supabase_jwt_audience: str = "authenticated"
     supabase_jwt_algorithms: str = "ES256"

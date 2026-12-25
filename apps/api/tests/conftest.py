@@ -15,9 +15,8 @@ from misura.core.logging import configure_logging
 def log_lines(monkeypatch: pytest.MonkeyPatch) -> Iterator[LogReader]:
     """ログの出力を、メモリに取って、1 行ずつ JSON として読めるようにする。
 
-    pytest は、root logger に自分の handler を付ける。標準の設定の呼び出し(`basicConfig`)は、
-    handler がある間は何もしないので、ログの設定は、出力先を受け取って、自分の handler を
-    付け替える形でなければならない(ガイド 45 の 2-3)。
+    pytest は、root logger に自分の handler を付ける。`basicConfig` は、handler がある間は
+    何もしないので、`configure_logging` は `force=True` で付け替える(ガイド 45 の 2-3)。
     """
     monkeypatch.setenv("MISURA_ENVIRONMENT", "test")
     monkeypatch.setenv("MISURA_RELEASE", "abc1234")

@@ -1,7 +1,11 @@
+import re
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID, uuid4
 
+import structlog
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.status import (
@@ -10,6 +14,7 @@ from starlette.status import (
     HTTP_422_UNPROCESSABLE_CONTENT,
     HTTP_500_INTERNAL_SERVER_ERROR,
 )
+from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from misura.ai.tokens import tokenize_sudachi
 from misura.api.dependencies import get_principal
@@ -33,7 +38,12 @@ from misura.modules.captures.router import router as captures_router
 from misura.modules.digests.router import router as digests_router
 from misura.modules.profiles.service import get_owned_resource
 
+logger = structlog.get_logger(__name__)
+
 ResourceLookup = Callable[[UUID], str]
+
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_TRACEPARENT_PATTERN = re.compile(r"00-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}")
 
 
 @asynccontextmanager
@@ -77,10 +87,54 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
-        request.state.request_id = request.headers.get("x-request-id") or str(uuid4())
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request.state.request_id
-        return response
+        """リクエストごとの ID を決めて、ログに付け、終わりに 1 行のログを出す。
+
+        `x-request-id` と `traceparent` は、外から来る値なので、形を検証し、合わなければ捨てて
+        新しく作る(外の値で、リクエストを失敗させず、ログにも、不正な値を入れない)。決めた値は、
+        contextvars に入れて、リクエストの中の全てのログに付ける。`request.state` にも入れるのは、
+        未処理の例外の handler が、このミドルウェアの `finally` の後に動き、contextvars が
+        空になっているため。
+
+        ログは、`finally` で出す。例外が起きても、出るようにするため。例外は、そのまま外へ流す
+        (500 の応答は、例外の handler が作る)。応答を受け取れないときは、500 として記録する。
+        `/health/` は、probe が頻繁に呼ぶので、ログに出さない。
+        """
+
+        clear_contextvars()
+        request_id = request.headers.get("x-request-id")
+        if request_id is None or not _REQUEST_ID_PATTERN.fullmatch(request_id):
+            request_id = str(uuid4())
+
+        traceparent = request.headers.get("traceparent")
+        matched_traceparent = traceparent is not None and _TRACEPARENT_PATTERN.fullmatch(
+            traceparent
+        )
+        if matched_traceparent and matched_traceparent["trace_id"] != "0" * 32:
+            trace_id = matched_traceparent["trace_id"]
+        else:
+            trace_id = uuid4().hex
+        request.state.request_id = request_id
+        request.state.trace_id = trace_id
+        bind_contextvars(request_id=request_id, trace_id=trace_id)
+        started = time.perf_counter()
+        status_code = HTTP_500_INTERNAL_SERVER_ERROR
+
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = request.state.request_id
+            return response
+        finally:
+            if not request.url.path.startswith("/health/"):
+                log = logger.info if status_code < HTTP_500_INTERNAL_SERVER_ERROR else logger.error
+                log(
+                    "request_completed",
+                    method=request.method,
+                    route=_route_template(request),
+                    status_code=status_code,
+                    duration_ms=(time.perf_counter() - started) * 1000,
+                )
+            clear_contextvars()
 
     @app.post(
         "/api/v1/echo",
@@ -132,5 +186,32 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
     return app
 
 
-configure_logging()
+def _route_template(request: Request) -> str | None:
+    """実際の path の、パスパラメータの値を `{名前}` に置き換えた、経路のテンプレートを返す。
+
+    値の違う path が、別の経路として数えられず、ID などの値も、ログに残らない。
+    `scope["route"].path` は、`include_router` の prefix が欠けるので使わない。区切りごとに、
+    値と完全に一致するときだけ置き換える(値が、他の区切りの一部と同じでも、壊さないため)。
+
+    Args:
+        request: ルーティングが終わった後の、リクエスト。
+
+    Returns:
+        経路のテンプレート。どの経路にも合わなかった(404)ときは None。
+    """
+    if request.scope.get("route") is None:
+        return None
+
+    path_params: dict[str, Any] = request.scope.get("path_params", {})
+    segments = []
+    for segment in request.url.path.split("/"):
+        for name, value in path_params.items():
+            if segment == str(value):
+                segment = "{" + name + "}"
+                break
+        segments.append(segment)
+    return "/".join(segments)
+
+
+configure_logging(service="api")
 app = create_app()

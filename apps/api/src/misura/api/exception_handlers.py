@@ -1,6 +1,6 @@
-import logging
 from typing import cast
 
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,7 +15,7 @@ from starlette.types import HTTPExceptionHandler
 from misura.api.problem_details import FieldProblem, ProblemDetails
 from misura.core.errors import ApplicationError
 
-logger = logging.getLogger(__name__)
+logger = structlog.getLogger(__name__)
 PROBLEM_BASE = "https://api.misura.example/problems"
 
 
@@ -95,7 +95,11 @@ async def handle_http_exception(request: Request, error: StarletteHTTPException)
 
 
 async def handle_unexpected_exception(request: Request, error: Exception) -> JSONResponse:
-    logger.exception("unexpected request failure", extra={"requestId": _request_id(request)})
+    logger.exception(
+        "unexpected_request_failure",
+        request_id=request.state.request_id,
+        trace_id=request.state.trace_id,
+    )
     return _response(
         ProblemDetails(
             type=f"{PROBLEM_BASE}/internal-error",

@@ -1,3 +1,4 @@
+import logging
 from typing import Any, ClassVar
 
 from arq import cron
@@ -6,6 +7,7 @@ from arq.cron import CronJob
 from arq.worker import Function, func
 
 from misura.core.config import get_settings
+from misura.core.logging import configure_logging
 from misura.db.engine import dispose_engine, get_engine
 from misura.jobs.generate_digest_report_job import generate_digest_report_job
 from misura.jobs.names import (
@@ -39,6 +41,11 @@ async def startup(_ctx: dict[str, Any]) -> None:
     Raises:
         RuntimeError: `MISURA_DATABASE_URL` が空のとき。arq は、worker を起動しない。
     """
+
+    configure_logging(service="worker")
+    # arq の CLI は、`arq` の logger に、平文の handler を付ける。root の JSON の handler にも
+    # 伝わるので、外さないと、同じ行が、平文と JSON で 2 回出る。
+    logging.getLogger("arq").handlers.clear()
     get_engine()
 
 
