@@ -5,6 +5,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.status import (
+    HTTP_404_NOT_FOUND,
+    HTTP_422_UNPROCESSABLE_CONTENT,
+    HTTP_500_INTERNAL_SERVER_ERROR,
+)
 from starlette.types import HTTPExceptionHandler
 
 from misura.api.problem_details import FieldProblem, ProblemDetails
@@ -66,7 +71,7 @@ async def handle_request_validation_error(
         ProblemDetails(
             type=f"{PROBLEM_BASE}/validation-error",
             title="Request validation failed",
-            status=422,
+            status=HTTP_422_UNPROCESSABLE_CONTENT,
             detail="One or more fields are invalid.",
             instance=request.url.path,
             request_id=_request_id(request),
@@ -76,7 +81,7 @@ async def handle_request_validation_error(
 
 
 async def handle_http_exception(request: Request, error: StarletteHTTPException) -> JSONResponse:
-    title = "Not found" if error.status_code == 404 else "HTTP error"
+    title = "Not found" if error.status_code == HTTP_404_NOT_FOUND else "HTTP error"
     return _response(
         ProblemDetails(
             type=f"{PROBLEM_BASE}/http-error",
@@ -95,7 +100,7 @@ async def handle_unexpected_exception(request: Request, error: Exception) -> JSO
         ProblemDetails(
             type=f"{PROBLEM_BASE}/internal-error",
             title="Internal server error",
-            status=500,
+            status=HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred.",
             instance=request.url.path,
             request_id=_request_id(request),

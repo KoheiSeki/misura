@@ -4,6 +4,12 @@ from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.status import (
+    HTTP_401_UNAUTHORIZED,
+    HTTP_404_NOT_FOUND,
+    HTTP_422_UNPROCESSABLE_CONTENT,
+    HTTP_500_INTERNAL_SERVER_ERROR,
+)
 
 from misura.ai.tokens import tokenize_sudachi
 from misura.api.dependencies import get_principal
@@ -76,29 +82,29 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
         response.headers["X-Request-ID"] = request.state.request_id
         return response
 
-    @app.get(
-        "/api/v1/health",
-        response_model=ApiResponse[HealthResponse],
-        operation_id="getHealth",
-        responses=problem_responses(500),
-    )
-    async def get_health() -> ApiResponse[HealthResponse]:
-        return ApiResponse(data=HealthResponse(status="ok"))
-
     @app.post(
         "/api/v1/echo",
         response_model=ApiResponse[EchoResponse],
         operation_id="echoMessage",
-        responses=problem_responses(422, 500),
+        responses=problem_responses(HTTP_422_UNPROCESSABLE_CONTENT, HTTP_500_INTERNAL_SERVER_ERROR),
     )
     async def echo_message(request: EchoRequest) -> ApiResponse[EchoResponse]:
         return ApiResponse(data=EchoResponse(message=request.message))
 
     @app.get(
+        "/api/v1/health",
+        response_model=ApiResponse[HealthResponse],
+        operation_id="getHealth",
+        responses=problem_responses(HTTP_500_INTERNAL_SERVER_ERROR),
+    )
+    async def get_health() -> ApiResponse[HealthResponse]:
+        return ApiResponse(data=HealthResponse(status="ok"))
+
+    @app.get(
         "/api/v1/me",
         response_model=ApiResponse[UserResponse],
         operation_id="getCurrentUser",
-        responses=problem_responses(401, 500),
+        responses=problem_responses(HTTP_401_UNAUTHORIZED, HTTP_500_INTERNAL_SERVER_ERROR),
     )
     async def get_current_user(
         principal: Principal = Depends(get_principal),
@@ -109,7 +115,9 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
         "/api/v1/protected-resource",
         response_model=ApiResponse[ProtectedResourceResponse],
         operation_id="getProtectedResource",
-        responses=problem_responses(401, 404, 500),
+        responses=problem_responses(
+            HTTP_401_UNAUTHORIZED, HTTP_404_NOT_FOUND, HTTP_500_INTERNAL_SERVER_ERROR
+        ),
     )
     async def get_protected_resource(
         principal: Principal = Depends(get_principal),
