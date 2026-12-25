@@ -1,12 +1,12 @@
 # ガイド: JSON 構造化ログと、request ID と trace ID(着手順序 3)
 
-2026-12-25。ブランチは `feat/structured-logs`。[38](./38-production-infrastructure.md) の着手順序の 3 にあたる。このガイドは、**背景、技術の説明、設計、作業の手順、確認すること**をまとめる。`src/` は、これまでどおり、あなたが書く。私は、RED のテストと、計画、レビューを出す。ガイドの形は、[テンプレート](../templates/guide-template.md)に従う。
+2026-12-25 に書き、**2026-12-26 に実装した**(状態は、10 の「実装の結果」)。ブランチは `feat/structured-logs`。[38](./38-production-infrastructure.md) の着手順序の 3 にあたる。このガイドは、**背景、技術の説明、設計、作業の手順、確認すること**をまとめる。`src/` は、これまでどおり、あなたが書く。私は、RED のテストと、計画、レビューを出す。ガイドの形は、[テンプレート](../templates/guide-template.md)に従う。
 
 ## 0. このガイドの読み方
 
 - **1 と 2 は、背景と技術の説明。** 2-3(pytest の中で、ログの設定が効かない理由)は、テストの形を決めた理由なので、先に読む。
 - **3 が、設計。** 出力の項目、リクエストの扱い、検討した案。
-- **4 が、作業の手順とテスト。** 5 は、完了のチェックリスト。6 は、つまずいたときの症状。7 は、用語集。9 は、実験の記録。
+- **4 が、作業の手順とテスト。** 5 は、完了のチェックリスト。6 は、つまずいたときの症状。7 は、用語集。9 は、実験の記録。10 は、実装の結果。
 - **範囲:** この作業は、**api と worker の、ログの形と、リクエストごとの項目**まで。worker の job への伝播(outbox の `request_id`、`runId`)は **3b**。Sentry は 5。**web から `traceparent` を送る部分は、まだ無い**(web に `x-request-id` も `traceparent` も出てこない)。api が受け取る準備だけ、ここで作る。
 - 確かめていないことは、「未確認」と書く。**このガイドのテストは、使い捨ての試作の実装で、すべて通ることを確かめた**(9)。試作は、リポジトリに入れていない。
 
@@ -19,7 +19,7 @@
 - デプロイは見送っている(2026-12-21)。ログの形は、ローカルでも作って、テストして、学べる。デプロイした後で、形を変えると、集めたログの検索や、通知の条件が壊れる。
 - 後の作業が、これを前提にする。3b(job への伝播)、5(Sentry の `release`)、5c(外形の監視)。
 
-### 1-2. 今の実装(コードで確認した)
+### 1-2. 実装の前の状態(2026-12-25 に、コードで確認した)
 
 | 場所 | 役割 |
 | --- | --- |
@@ -108,7 +108,7 @@
 **処理の並び(`configure_logging`)。**
 
 1. structlog と標準の logging に共通の前処理: `merge_contextvars`、`add_log_level`、`TimeStamper(iso, utc)`、`dict_tracebacks`、`service` `environment` `release` を足す処理。**`dict_tracebacks` は、ここ(前処理の側)に置く**。formatter の側に置くと、`exception` が出ない(9 の試作、6 の表)。
-2. 出力の処理(formatter): **秘密の伏せ字**、**snake_case を camelCase にする**、`JSONRenderer`。
+2. 出力の処理(formatter): **秘密の伏せ字**、**snake_case を camelCase にする**、**共通の項目を先頭に並べる**(`_order_keys`。読みやすさだけで、意味は無い)、`JSONRenderer`。
 3. handler は 1 つ。formatter は `ProcessorFormatter`。`basicConfig(handlers=[handler], level=INFO, force=True)` で付ける。root のレベルは INFO。
 
 **秘密の伏せ字(安全網)。** 項目名に、`authorization`、`cookie`、`token`、`password`、`secret`、`api_key` のどれかを含む(大文字小文字、`-` と `_` の違いを無視)ものは、値を `"[redacted]"` にする。dict の中も、同じ。**書く人の注意の代わりではなく、間違いを止める最後の網**。値の中身(文字列の一部)は、見ない。
@@ -129,9 +129,9 @@
 
 **例外の handler は、`request_id` と `trace_id` を、明示して渡す。** 500 の handler は、`request_context` の外側で動く。**`request_context` は、例外を通して `finally` で、`clear` するので、handler が動く時点では、context が空になる**(試作で、`requestId` の無い行が出て、分かった。9)。`request.state` から取って、`logger.exception("unexpected_request_failure", request_id=..., trace_id=...)` に渡す。あわせて、**標準の `logging.getLogger` を、structlog に替える**。
 
-**worker。** `startup` の先頭で、`configure_logging(service="worker")`。job ごとの context(`jobName`、`requestId`)は、3b。
+**worker。** `startup` の先頭で、`configure_logging(service="worker")`。続けて、`logging.getLogger("arq").handlers.clear()`(arq の CLI が付ける平文の handler を外す。外さないと、同じ行が、平文と JSON で 2 回出る。10)。job ごとの context(`jobName`、`requestId`)は、3b。
 
-**uvicorn。** `uvicorn.access` は、`request_completed` と重複するうえに、path の実際の値を出す。**`--no-access-log` を付ける**(`apps/api/Dockerfile` の `CMD` と、`justfile` の `dev-api`)。`uvicorn.error` は、標準の logging 経由で、JSON になる。
+**uvicorn。** `uvicorn.access` は、`request_completed` と重複するうえに、path の実際の値を出す。**`--no-access-log` を付ける**(`apps/api/Dockerfile` の `CMD` と、`justfile` の `dev-api`)。uvicorn の起動と終了の行(`Started server process` など)は、**uvicorn 自身の handler(`propagate=False`)で出るので、平文のまま**(10)。`ProcessorFormatter` に届くのは、root に流れるログ(SQLAlchemy など)。
 
 ### 3-2. 検討した案
 
@@ -149,8 +149,9 @@
 
 - **利用者に見える変化は、ほぼ無い。** 不正な `x-request-id`(長すぎる、記号を含む)を送った人には、応答の `X-Request-ID` に、api が作った UUID が返る。`x-request-id` の値を指定して、**そのまま返ることに頼っている**呼び出しは、今のところ、無い(web は、送っていない)。
 - **ログの量が増える。** 1 リクエストにつき、1 行(`request_completed`)。ヘルスチェックを除く。
-- **標準出力の形が変わる。** `uvicorn` の起動の行などが、JSON になる。ローカルで `just dev-api` を動かすと、読みにくくなる。人が読むための表示(`ConsoleRenderer`)を、環境で切り替えるかは、**検討していない**。必要になったら、足す。
-- `cache_logger_on_first_use=False` の、性能への影響は、**測っていない**。
+- **標準出力の形が変わる。** アプリのログは、JSON になる(uvicorn の起動の行は、平文のまま)。ローカルで `just dev-api` を動かすと、読みにくくなる。人が読むための表示(`ConsoleRenderer`)を、環境で切り替えるかは、**検討していない**。必要になったら、足す。
+- JSON の日本語は、`\uXXXX` に、エスケープされる(`JSONRenderer` の既定)。検索の道具は、読める。人が読むときだけ、読みにくい。`JSONRenderer(ensure_ascii=False)` で、変えられる(今は、変えていない)。
+- `cache_logger_on_first_use=False` の、性能への影響は、**測った**。1 行あたり 2 から 3 マイクロ秒の差で、問題にならない(10)。
 - **デプロイ先(Render、Vercel)のログの検索や保存期間は、未確認**(38 の 4-6)。
 
 ## 4. 作業
@@ -234,6 +235,12 @@
 | `route` に、`/api/v1` が付かない | `scope["route"].path` は、入れ子にした経路の、相対の path | 実際の path の、path parameter の値を置き換える(3-1) |
 | `route` が、`captures/xxxx` のように、実際の値になる | 置き換えの比較に、型の違い(UUID と文字列)がある | `str(value)` で、比べる |
 | `/health/live` の行が、大量に出る | 除外が無い | 3-1 の 6 |
+| `ProcessorFormatter` の引数で、型のエラー(関数 1 つの型 `Processor` に、リストを渡せない) | `processor=`(関数 1 つ)と `processors=`(リスト)を、取り違えた | `processors=` を使う |
+| 不正な `x-request-id` が、通ってしまう | `re.compile` の結果に、`.match()` を使った。`.match()` は、先頭から合う所までしか、調べない | `.fullmatch()` を使う(`^` と `$` ではなく。`$` は、末尾の改行の手前でも合う) |
+| `traceparent` が、無視される | ヘッダ名を `x-traceparent` にした。標準の名前は `traceparent`(`x-` は付かない) | `request.headers.get("traceparent")` |
+| `request.state` に代入できない(setter が無い) | `request.state = ...` と、`state` ごと入れ替えた | `request.state.request_id = ...` と、属性を足す |
+| `request_completed` が、`'BoundLogger' object has no attribute 'INFO'` で落ちる | メソッド名を、大文字で書いた | `logger.info`、`logger.error`(小文字) |
+| worker で、同じ行が、平文と JSON で 2 回出る | arq の CLI が、`arq` logger に、自分の handler を付けている | `startup` で `logging.getLogger("arq").handlers.clear()`(3-1) |
 | 値が `[redacted]` になりすぎる | 項目名の一部(`token`)が、`input_tokens` などに合う | 名前の規則を、見直す。トークン数の項目は、出す必要があるなら、除外の名前を決める |
 
 ## 7. 用語集
@@ -275,6 +282,40 @@
 
 **未確認:**
 
-- 実際の `uvicorn` で、`--no-access-log` を付けたときの出力(4-1 の 9 で確かめる)。
-- worker(arq)の標準の logging の行が、JSON になること(4-1 の 9)。
-- 1 リクエストあたりの、ログの処理の時間。
+- (2026-12-26 に確認済み。10 を見る)uvicorn の `--no-access-log` の出力、worker(arq)のログの形、ログの処理の時間。
+
+## 10. 実装の結果(2026-12-26)
+
+あなたが `src/` を実装し、私が確かめた。結果は、次のとおり。
+
+**テストと検査。** 新しい 38 件と、既存のテストが、すべて通った。ruff、ty、統合テスト(`-m integration`)も通った。`just openapi` は、差分が出なかった。
+
+**ローカルで、実際に起動して確かめた(`uvicorn --no-access-log`)。**
+
+- `x-request-id: abc` と `traceparent` を送ると、`request_completed` に、`requestId: abc` と、`traceId: 4bf92f35...4736` が出た。
+- 経路に合わない path(404)は、`route: null`。`/health/ready` の行は、出ない。uvicorn のアクセスログは、出ない。
+- uvicorn の起動と終了の行(`Started server process` など)は、**平文のまま**。uvicorn 自身の handler で出て、`propagate=False` なので、root の handler に届かない。
+
+**worker(arq)を、実機で起動して確かめた。**
+
+- 起動後のログは、JSON で、`service` は `worker`。cron の `relay_outbox_events` が、worker のロールで成功した。
+- **設計に無かった問題が、出た。** arq の CLI が、`arq` logger に、平文の handler を付ける。root の JSON の handler にも伝わるので、同じ行が 2 回出た。`startup` で、`arq` logger の handler を外して、解決した(3-1)。
+- 起動の前の 2 行(`Starting worker for 5 functions`、`redis_version`)は、`configure_logging` の前に出るので、平文のまま。
+- `process_capture_job` の、実際の実行は、見ていない。
+
+**性能。** `cache_logger_on_first_use=False` は、1 行あたり 37 から 38 マイクロ秒。`True` は、35 マイクロ秒。差は 2 から 3 マイクロ秒(`StringIO` への出力、2 万行の平均)。
+
+**設計から変わった点、足した点。**
+
+- `dict_tracebacks` は、formatter ではなく、前処理の側(3-1)。
+- `basicConfig(handlers=[handler], force=True)` で付け替える。目印の仕組みは、持たない(テストの都合を、本体に足さない。2-3)。
+- `_order_keys` を足した。`timestamp`、`level`、`event` などを、先頭に並べる。意味は無く、人が読みやすいだけ。
+- `traceparent` は、version `00` だけを受ける(2-4)。
+- 500 の handler の event 名は、`unexpected_request_failure`(snake_case)。
+
+**ミドルウェアの `status_code` は、一律に 500 にならない。** 想定内の例外(`ApplicationError`、`HTTPException`、`RequestValidationError`)の handler は、自作のミドルウェアの**内側**(`ExceptionMiddleware`)で動き、応答に変えるので、ミドルウェアは、本当の `status_code`(401、404、422 など)を受け取る(実測した)。`Exception` の handler だけが、**外側**(`ServerErrorMiddleware`)にあり、ミドルウェアの `finally` の後に動く。Starlette は、キーが `Exception` か `500` の handler を、外側に付ける。そのため、`request_id` と `trace_id` を、明示して渡すのは、この handler だけ。
+
+**3b への引き継ぎ。**
+
+- web から `traceparent` を送るときは、CORS の `allow_headers`(`api/main.py`)に、`traceparent` を足す。今は、`X-Request-ID` と `Idempotency-Key` だけ。足さないと、ブラウザの preflight で弾かれる。
+- 定期バッチは、開始のときに、`traceId` を作る。outbox の `request_id` と `trace_id` を、job に引き継ぐ。
