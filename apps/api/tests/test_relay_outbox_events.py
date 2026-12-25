@@ -48,13 +48,34 @@ class FakeRedis:
         return outcome
 
 
-def _event(*, generation: int = 1, aggregate_type: str = "capture") -> OutboxEvent:
+_REQUEST_ID = "request-1"
+_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+def _event(
+    *,
+    generation: int = 1,
+    aggregate_type: str = "capture",
+    request_id: str | None = _REQUEST_ID,
+    trace_id: str | None = _TRACE_ID,
+) -> OutboxEvent:
     return OutboxEvent(
         id=uuid7(),
         aggregate_id=uuid7(),
         processing_generation=generation,
         aggregate_type=aggregate_type,
+        request_id=request_id,
+        trace_id=trace_id,
     )
+
+
+def _job_kwargs(event: OutboxEvent) -> dict[str, Any]:
+    """job に渡す kwargs。行に保存された、元の ID と、重複を防ぐ job の id。"""
+    return {
+        "request_id": event.request_id,
+        "trace_id": event.trace_id,
+        "_job_id": f"outbox:{event.id}",
+    }
 
 
 def _patch_repository(monkeypatch: pytest.MonkeyPatch, repository: FakeOutboxRepository) -> None:
@@ -85,12 +106,12 @@ async def test_relay_publishes_new_and_already_enqueued_events(
         (
             PROCESS_CAPTURE_JOB_NAME,
             (new_event.aggregate_id, new_event.processing_generation),
-            {"_job_id": f"outbox:{new_event.id}"},
+            _job_kwargs(new_event),
         ),
         (
             PROCESS_CAPTURE_JOB_NAME,
             (existing_event.aggregate_id, existing_event.processing_generation),
-            {"_job_id": f"outbox:{existing_event.id}"},
+            _job_kwargs(existing_event),
         ),
     ]
 
@@ -122,6 +143,9 @@ async def test_relay_keeps_failed_event_pending_and_continues(
     assert logged[0]["outbox_id"] == failed_event.id
     assert logged[0]["aggregate_id"] == failed_event.aggregate_id
     assert logged[0]["processing_generation"] == failed_event.processing_generation
+    # 失敗のログは、元の操作から辿れるように、行に保存された ID を持つ
+    assert logged[0]["request_id"] == failed_event.request_id
+    assert logged[0]["trace_id"] == failed_event.trace_id
 
 
 @pytest.mark.asyncio
@@ -141,12 +165,12 @@ async def test_relay_enqueues_a_digest_event_with_only_the_report_id(
         (
             PROCESS_CAPTURE_JOB_NAME,
             (capture_event.aggregate_id, capture_event.processing_generation),
-            {"_job_id": f"outbox:{capture_event.id}"},
+            _job_kwargs(capture_event),
         ),
         (
             "generate_digest_report_job",
             (digest_event.aggregate_id,),
-            {"_job_id": f"outbox:{digest_event.id}"},
+            _job_kwargs(digest_event),
         ),
     ]
 
@@ -171,3 +195,49 @@ async def test_relay_logs_the_target_job_of_a_failed_digest_event(
     assert repository.published_ids == []
     assert logged[0]["target_job"] == "generate_digest_report_job"
     assert logged[0]["outbox_id"] == digest_event.id
+
+
+@pytest.mark.asyncio
+async def test_relay_passes_none_for_an_event_without_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # この変更の前に作られた行と、request id を持たない定期バッチ起因の行
+    old_event = _event(request_id=None, trace_id=None)
+    scheduled_event = _event(aggregate_type="digest_report", request_id=None)
+    repository = FakeOutboxRepository([old_event, scheduled_event])
+    redis = FakeRedis({old_event.aggregate_id: object(), scheduled_event.aggregate_id: object()})
+    _patch_repository(monkeypatch, repository)
+
+    await relay_module.relay_outbox_events({"redis": redis})
+
+    assert redis.calls[0][2] == {
+        "request_id": None,
+        "trace_id": None,
+        "_job_id": f"outbox:{old_event.id}",
+    }
+    assert redis.calls[1][2] == {
+        "request_id": None,
+        "trace_id": _TRACE_ID,
+        "_job_id": f"outbox:{scheduled_event.id}",
+    }
+
+
+@pytest.mark.asyncio
+async def test_relay_logs_the_ids_of_the_event_that_failed_to_enqueue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    digest_event = _event(aggregate_type="digest_report")
+    repository = FakeOutboxRepository([digest_event])
+    redis = FakeRedis({digest_event.aggregate_id: ConnectionError("redis unavailable")})
+    logged: list[dict[str, Any]] = []
+    _patch_repository(monkeypatch, repository)
+    monkeypatch.setattr(
+        relay_module,
+        "log_outbox_enqueue_failure",
+        lambda **kwargs: logged.append(kwargs),
+    )
+
+    await relay_module.relay_outbox_events({"redis": redis})
+
+    assert logged[0]["request_id"] == _REQUEST_ID
+    assert logged[0]["trace_id"] == _TRACE_ID
