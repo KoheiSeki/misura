@@ -1,16 +1,24 @@
 from typing import Any
 
 from fastapi import FastAPI
+from starlette.status import (
+    HTTP_400_BAD_REQUEST,
+    HTTP_401_UNAUTHORIZED,
+    HTTP_404_NOT_FOUND,
+    HTTP_409_CONFLICT,
+    HTTP_422_UNPROCESSABLE_CONTENT,
+    HTTP_500_INTERNAL_SERVER_ERROR,
+)
 
 from misura.api.problem_details import ProblemDetails
 
 _DESCRIPTIONS = {
-    400: "Bad request.",
-    401: "Authentication failed.",
-    404: "The requested resource was not found.",
-    409: "Conflict.",
-    422: "Request validation failed.",
-    500: "An unexpected server error occurred.",
+    HTTP_400_BAD_REQUEST: "Bad request.",
+    HTTP_401_UNAUTHORIZED: "Authentication failed.",
+    HTTP_404_NOT_FOUND: "The requested resource was not found.",
+    HTTP_409_CONFLICT: "Conflict.",
+    HTTP_422_UNPROCESSABLE_CONTENT: "Request validation failed.",
+    HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected server error occurred.",
 }
 
 
@@ -32,7 +40,7 @@ class ProblemDetailsFastAPI(FastAPI):
                 if not isinstance(operation, dict):
                     continue
                 for status, response in operation.get("responses", {}).items():
-                    if int(status) < 400:
+                    if int(status) < HTTP_400_BAD_REQUEST:
                         continue
                     content = response.get("content", {})
                     json_schema = content.get("application/json")

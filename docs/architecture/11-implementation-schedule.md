@@ -282,7 +282,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 **2026-12-21 の変更:** 学習が目的で、費用を抑えたいため、**デプロイ(Vercel、Render、Supabase production)は、当面見送る。** この週の、デプロイを前提にしない項目(構造化ログ、request ID の伝播、Sentry、health check、rate limit と AI の費用の上限、RLS、AI 使用量の記録)は、ローカルで進める。デプロイと、デプロイ先での測定は、提出の時期に合わせて行う。詳細は [38](./38-production-infrastructure.md) の 6 と [40](./40-second-opinion-response.md)。LLM、AI エージェント、LangGraph の学習は、デプロイを待たずに始める。
 
-### 進み具合と、これからの順序(2026-12-24 時点)
+### 進み具合と、これからの順序(2026-12-25 時点)
 
 番号は、[38](./38-production-infrastructure.md) の 6 の表の「順」。詳細(ブランチの案、先に要るもの)は、38 を見る。
 
@@ -293,18 +293,13 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 0、1 | 運用の手順と、インフラ構成の決定 | 完了(#23、#24) |
 | 2b | プーラー(セッションモード)に対応する DB 接続。engine の作成と終了を、起動と終了に結ぶ | 完了(#25。ローカルのプーラーで確認) |
 | 2b2 | トランザクション境界の見直し。capture と digest の job を、短い transaction に分け、AI の呼び出しを接続の外に出す。Redis が空でも、回復する | 完了(#26、#27、#28。実際の worker で、capture と digest の両方を確認。[42](./42-guide-short-capture-transactions.md)) |
-
-**進行中:**
-
-| 順 | 作業 | 状態 |
-| --- | --- | --- |
-| 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | ガイド(`43-guide-row-level-security.md`。`feat/rls` のブランチにあり、まだマージしていない)と、RED のテストを書いた。実装は、これから |
+| 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | 完了(#30、2026-12-25。api は RLS が効くロール、worker は迂回するロール。api は、実際に起動して確認した。**worker の実機の確認は、未確認**。[43](./43-guide-row-level-security.md)) |
+| 2 | `/health/live` と `/health/ready` | 実装済み(2026-12-25。ブランチ `feat/health-endpoints`、PR は未作成。live は依存を見ない 200、ready は DB に `select 1` を流して 200 か 503。OpenAPI には出さない。CI の smoke test に、live の 200 と ready の 503 を追加。DB を止めた実機の確認は済み(live 200、ready 503)。**Render の health check の振る舞いは、未確認**。[44](./44-guide-health-endpoints.md)) |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 
 | 順 | 作業 | ブランチの案 | 先に要るもの |
 | --- | --- | --- | --- |
-| 2 | `/health/live` と `/health/ready`(今あるのは `/api/v1/health` だけ) | `feat/health-endpoints` | なし。2c と並行できる |
 | 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | `feat/structured-logs` | 今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`) | `feat/correlation-id` | 3 |
 | 4 | 利用者ごとの rate limit(1 分あたり)。画面で、OpenAI の上限と spend alert を設定 | `feat/rate-limit-and-ai-cost-cap` | Redis。**公開の前に要る** |
@@ -314,7 +309,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 5c | `/health/pipeline`、Sentry の uptime monitor と cron monitor | `feat/pipeline-health` | 2、5 |
 | C1 | **「Misura に聞く」チャット(LangGraph)。** 自分の記録について答えるエージェントを、LangGraph のグラフで作る。道具は、既存の検索(hybrid)、Today、ダイジェスト。データを変える操作は、確認を挟む(「Phase 14 の後」の 1) | `feat/chat-langgraph`(ガイドは、着手の前に書く) | 2c、4、4b、5b |
 
-進める順番は、**2c、2、3、3b、4、4b、5、5c、5b、C1**。2 は、前提が無いので、2c の合間にも進められる。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
+進める順番は、**2、3、3b、4、4b、5、5c、5b、C1**(2c は完了)。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
 
 **後ろにずらす(デプロイの時期。提出の時期に合わせる):**
 
@@ -326,7 +321,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 11 | web を Vercel へ deploy する。OAuth の redirect と CORS の origin を、本番のドメインに合わせる |
 | (Week 10.6 の残り) | SSO。デプロイの前に要る |
 
-**未確認(デプロイのときに確かめる):** 本番の Supabase で、BYPASSRLS のロールを作れるか(43 の 3-2。作れないときの代案も、そこにある。43 は、`feat/rls` のマージ後に、`docs/architecture/` に入る)。
+**未確認(デプロイのときに確かめる):** 本番の Supabase で、BYPASSRLS のロールを作れるか([43](./43-guide-row-level-security.md) の 3-2。作れないときの代案も、そこにある)。あわせて、worker を `misura_worker_user` で動かし、Capture が `completed` まで進む確認も、残っている(api は確認済み)。
 
 **LangGraph の扱い(2026-12-24、本人が決定):** 別の題材で先に学ぶのではなく、**チャット(C1)の中で使う**。設計と学習を一緒にして、本体への取り込みでの作り直しを避ける。そのぶん、始まりは、4、4b、5b のあとになる。LLM、AI エージェントの学習そのもの(論文、公式文書、小さな試し書き)は、デプロイを待たず、並行して進めてよい。ただし、リポジトリには、C1 の着手まで入れない。
 
