@@ -296,11 +296,16 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | 完了(#30、2026-12-25。api は RLS が効くロール、worker は迂回するロール。api は、実際に起動して確認した。**worker の実機の確認は、未確認**。[43](./43-guide-row-level-security.md)) |
 | 2 | `/health/live` と `/health/ready` | 実装済み(2026-12-25。ブランチ `feat/health-endpoints`、PR は未作成。live は依存を見ない 200、ready は DB に `select 1` を流して 200 か 503。OpenAPI には出さない。CI の smoke test に、live の 200 と ready の 503 を追加。DB を止めた実機の確認は済み(live 200、ready 503)。**Render の health check の振る舞いは、未確認**。[44](./44-guide-health-endpoints.md)) |
 
+**進行中:**
+
+| 順 | 作業 | 状態 |
+| --- | --- | --- |
+| 3 | JSON 構造化ログ、request ID と trace ID | ガイド([45](./45-guide-structured-logs.md))と、RED のテスト(38 件)を書いた。実装は、これから |
+
 **これから(ローカルで進める。デプロイを前提にしない):**
 
 | 順 | 作業 | ブランチの案 | 先に要るもの |
 | --- | --- | --- | --- |
-| 3 | JSON 構造化ログ、request ID と trace ID の伝播の、不足分 | `feat/structured-logs` | 今ある `configure_logging` の確認 |
 | 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`) | `feat/correlation-id` | 3 |
 | 4 | 利用者ごとの rate limit(1 分あたり)。画面で、OpenAI の上限と spend alert を設定 | `feat/rate-limit-and-ai-cost-cap` | Redis。**公開の前に要る** |
 | 4b | AI 使用量の記録と、profile の表示(2 つの PR) | `feat/ai-usage`、`feat/usage-display` | 2c(新しい表を、最初から RLS 付きで作る) |
