@@ -70,7 +70,8 @@
 だから、テストが読めるように、次の設計にした。
 
 - `configure_logging(*, service, stream=None)`: **出力先を、引数で受ける**(省略すると標準出力)。
-- **自分が付けた handler だけを、付け替える**(2 回呼んでも、行が重ならない。pytest の handler には、触らない)。
+- **`basicConfig(handlers=[handler], force=True)` で、handler を付け替える**(2 回呼んでも、行が重ならない)。`force=True` は、root の既存の handler を外してから付ける。pytest の handler も外れるが、テストは `StringIO` から読むので、影響しない。root の `caplog` を使うテストを書くときは、注意する。
+- **handler を自分で作る理由は、機能の要件**。`basicConfig` が受け取る書式は文字列だけで、`ProcessorFormatter` は渡せない。標準の logging のログ(SQLAlchemy など)も JSON にするには、Formatter を設定した handler を、`handlers=` で渡す。付け替えの目印や、自前の外し方は、要らない(テストのための仕組みを、本体に足さない)。
 - `cache_logger_on_first_use=False`。logger を使うたびの、わずかな処理の増えは、このプロジェクトの規模では、問題にならない。
 
 ### 2-4. W3C Trace Context(`traceparent`)
@@ -78,7 +79,8 @@
 - 形: `00-<trace-id: 小文字の 16 進 32 桁>-<parent-id: 16 桁>-<flags: 2 桁>`。例: `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`。
 - **trace id** は、1 つの操作が、web、api、worker、外部 API をまたぐときに、同じにする。すべてゼロは、無効。
 - 今回は、**trace id をログに入れるだけ**。送り先の仕組み(OpenTelemetry、Sentry)は、まだ入れない。`traceparent` が来なければ、api が、32 桁の ID を作る。
-- 無効な値(形が違う、大文字、ゼロ、桁が違う)は、**無視して、新しく作る**。エラーにはしない(外から来る値で、リクエストを失敗させない)。
+- **version は `00` だけを受ける。** 仕様では `01` から `fe` が将来用だが、形を知らない version は、読まない(後ろに未知の項目が付きうるので、読んだつもりで、間違える)。`ff` は、仕様で無効。
+- 無効な値(形が違う、大文字、ゼロ、桁が違う、`00` 以外の version)は、**無視して、新しく作る**。エラーにはしない(外から来る値で、リクエストを失敗させない)。
 
 ### 2-5. log injection
 
@@ -105,9 +107,9 @@
 
 **処理の並び(`configure_logging`)。**
 
-1. structlog と標準の logging に共通の前処理: `merge_contextvars`、`add_log_level`、`TimeStamper(iso, utc)`、`service` `environment` `release` を足す処理。
-2. 出力の処理: **秘密の伏せ字**、**snake_case を camelCase にする**、`dict_tracebacks`、`JSONRenderer`。
-3. handler は 1 つ。formatter は `ProcessorFormatter`。**自分の handler だけを付け替える**。root のレベルは INFO。
+1. structlog と標準の logging に共通の前処理: `merge_contextvars`、`add_log_level`、`TimeStamper(iso, utc)`、`dict_tracebacks`、`service` `environment` `release` を足す処理。**`dict_tracebacks` は、ここ(前処理の側)に置く**。formatter の側に置くと、`exception` が出ない(9 の試作、6 の表)。
+2. 出力の処理(formatter): **秘密の伏せ字**、**snake_case を camelCase にする**、`JSONRenderer`。
+3. handler は 1 つ。formatter は `ProcessorFormatter`。`basicConfig(handlers=[handler], level=INFO, force=True)` で付ける。root のレベルは INFO。
 
 **秘密の伏せ字(安全網)。** 項目名に、`authorization`、`cookie`、`token`、`password`、`secret`、`api_key` のどれかを含む(大文字小文字、`-` と `_` の違いを無視)ものは、値を `"[redacted]"` にする。dict の中も、同じ。**書く人の注意の代わりではなく、間違いを止める最後の網**。値の中身(文字列の一部)は、見ない。
 
@@ -206,16 +208,17 @@
 
 ## 5. 完了の条件
 
-- [ ] 新しい 3 つのテストファイルが通る
-- [ ] 既存のテストが、すべて通る(`uv run --project . pytest --ignore=tests/integration`)
-- [ ] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)
-- [ ] 統合テスト(`-m integration`)が、変わらず通る
-- [ ] `just openapi` を流しても、差分が出ない
-- [ ] ローカルで、`request_completed` の 1 行が出る。`requestId` と `traceId` が、送った値と一致する(4-1 の 9)
-- [ ] worker の起動のログが、JSON で `service` が `worker`(4-1 の 9)
-- [ ] `--no-access-log` が、`Dockerfile` と `justfile` に入っている。`uvicorn.access` の行が、出ない
-- [ ] 38 の 3 の行と、11 の表を直した
-- [ ] **未確認のまま、記録する:** Render と Vercel でのログの検索。`cache_logger_on_first_use=False` の性能への影響。web から `traceparent` を送る部分(5 で決める)
+- [x] 新しい 3 つのテストファイルが通る
+- [x] 既存のテストが、すべて通る(`uv run --project . pytest --ignore=tests/integration`)
+- [x] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)
+- [x] 統合テスト(`-m integration`)が、変わらず通る
+- [x] `just openapi` を流しても、差分が出ない
+- [x] ローカルで、`request_completed` の 1 行が出る。`requestId` と `traceId` が、送った値と一致する(4-1 の 9)
+- [x] worker の起動のログが、JSON で `service` が `worker`(4-1 の 9)。2026-12-26 に実機で確認。**arq の CLI が付ける `arq` logger の handler で、同じ行が 2 回出た**ので、`startup` で外した。起動の前の 2 行(`Starting worker`、`redis_version`)は、arq の平文のまま(`configure_logging` の前に出る)。cron の `relay_outbox_events` は、worker のロールで成功した
+- [x] `--no-access-log` が、`Dockerfile` と `justfile` に入っている。`uvicorn.access` の行が、出ない
+- [x] 38 の 3 の行と、11 の表を直した
+- [x] `cache_logger_on_first_use=False` の性能への影響。1 行あたり 37 から 38 マイクロ秒(`True` は 35 マイクロ秒)。差は 2 から 3 マイクロ秒で、問題にならない(2026-12-26、StringIO への出力、2 万行の平均)
+- [ ] **未確認のまま、記録する:** Render と Vercel でのログの検索(デプロイの時期に)。web から `traceparent` を送る部分(5 で決める)
 
 ## 6. つまずいたときの症状
 
