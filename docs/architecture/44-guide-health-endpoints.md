@@ -146,13 +146,13 @@ uv run --project . pytest tests/integration/test_health_ready.py -m integration 
 
 ## 5. 完了の条件
 
-- [ ] `tests/test_health.py` が通る
-- [ ] 統合テスト(`-m integration`)が通る。`test_health_ready.py` を含む
-- [ ] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、`uv run --project . pytest --ignore=tests/integration`
-- [ ] CI の smoke test が、live の 200 と、ready の 503 を確かめる
-- [ ] ローカルで、DB を止めたとき、live は 200、ready は 503。戻すと、200 に戻る(4-1 の 5)
-- [ ] `just openapi` を流しても、差分が出ない(`/health/*` が、OpenAPI に出ていない)
-- [ ] 38 の 2 の行と、4-5 などの「Week 11 で実装する」を直した
+- [x] `tests/test_health.py` が通る(2026-12-25)
+- [x] 統合テスト(`-m integration`)が通る。`test_health_ready.py` を含む(`test_health_ready.py` を実行して確認。全体の再実行は未)
+- [x] CI と同じコマンドが通る(2026-12-25): `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)、`uv run --project . pytest --ignore=tests/integration`
+- [x] CI の smoke test が、live の 200 と、ready の 503 を確かめる(`ci.yml` に追加。同じ確認を、ダミーの DB URL の `uvicorn` で、手元で確かめた。**コンテナでの CI の結果は、PR で確かめる**)
+- [x] ローカルで、DB を止めたとき、live は 200、ready は 503。戻すと、200 に戻る(4-1 の 5。2026-12-25。戻したあとは、プーラーの再起動が要った。6 の表)
+- [x] `just openapi` を流しても、差分が出ない(`scripts/export_openapi.py` で、`contracts/openapi.json` に差分なし)(`/health/*` が、OpenAPI に出ていない)
+- [x] 38 の 2 の行と、4-5 などの「Week 11 で実装する」を直した。11 の表も直した
 - [ ] Render の health check の振る舞い: **デプロイの時期に確かめる**(未確認のまま、記録する)
 
 ## 6. つまずいたときの症状
@@ -164,6 +164,7 @@ uv run --project . pytest tests/integration/test_health_ready.py -m integration 
 | `just openapi` で、client に差分が出る | `include_in_schema=False` を、付け忘れた | router か、各経路に付ける |
 | 503 の応答に、ホスト名が出る | 例外の文面を、応答に入れた | 固定の文字列だけを返す。理由は、ログに出す |
 | ready が、DB が固まったとき、戻らない | `asyncio.timeout` で、包んでいない | 3-1。`engine.connect()` と `execute` の両方を、包む |
+| ローカルで、DB を戻しても、ready が 503 のまま(ログに `nxdomain`) | プーラー(`supabase_pooler_misura`)が、再起動した DB のホスト名を引けなくなる | `docker restart supabase_pooler_misura`。api のコードの問題ではない |
 | テストが、`ModuleNotFoundError` で落ちる | `misura/api/health.py` が、まだ無い | 4-1 の 3 |
 
 ## 7. 用語集

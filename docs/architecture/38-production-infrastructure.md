@@ -34,7 +34,7 @@ api の image は、`python:3.14.6-slim-bookworm` の 2 段(`uv sync --frozen --
 | `MISURA_OPEN_AI_EMBEDDING_API_KEY`、`_BASE_URL`、`_MODEL` | embedding |
 | `MISURA_KEYWORD_SEARCH_BACKEND` | 省略可。既定は `stored_terms`(戻すときだけ `scan`) |
 
-ほかに足すもの: worker の service、Redis、release の識別子(git の commit SHA。[09](./09-operations.md))、health check の経路(今は `/api/v1/health`。[09](./09-operations.md) の `/health/live` と `/health/ready` は、Week 11 で実装する)。
+ほかに足すもの: worker の service、Redis、release の識別子(git の commit SHA。[09](./09-operations.md))、health check の経路(`/api/v1/health` は残す。`/health/live` と `/health/ready` は実装済み、2026-12-25。[44](./44-guide-health-endpoints.md)。`render.yaml` の `healthCheckPath` を替えるのは 6)。
 
 ## 3. D2 で変わったこと
 
@@ -136,7 +136,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 
 ### 4-5. health check
 
-`/health/live`(プロセスが応答できるか。外部に依存しない)と `/health/ready`(DB など、受付に要る依存を、短い timeout で確認)を、Week 11 で実装する([09](./09-operations.md))。
+`/health/live`(プロセスが応答できるか。外部に依存しない)と `/health/ready`(DB など、受付に要る依存を、短い timeout で確認)は、実装済み(2026-12-25。[44](./44-guide-health-endpoints.md)、[09](./09-operations.md))。Render が、この経路で期待どおりに振る舞うかは、デプロイを見送っているので、未確認。
 
 **案:** 語の表の準備(`stored_terms` が使えるか)は、`ready` に含めない。準備ができていなくても、検索は `scan` で動くので、受付を止める理由にならない。準備の状態は、ログ(`stored_terms_not_ready`)で見る。
 
@@ -289,7 +289,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | --- | --- | --- | --- | --- |
 | 0 | この文書(運用の手順と、インフラの検討) | docs の PR | `docs/stored-terms-runbook-and-infrastructure` | なし |
 | 1 | **インフラ構成とツールを、まとめて決める**: 利用の規模(4-0)、リージョン、Redis、DB の接続方式、監視の道具、rate limit と費用の上限、構成図(4-1 から 4-9) | 決定。結果と構成図を 38 に書く(docs の PR) | `docs/infrastructure-decisions` | 0。Supabase の production project を作り、プーラーで `asyncpg` が動くかを試す。Render と Vercel のログ機能を確かめる |
-| 2 | `/health/live` と `/health/ready` | コード | `feat/health-endpoints` | なし(1 と並行できる) |
+| 2 | **`/health/live` と `/health/ready`(実装済み、2026-12-25。44)** | コード | `feat/health-endpoints` | なし(1 と並行できる) |
 | 2b | プーラー(セッションモード)に対応する DB 接続(`engine_options()`、`pool_pre_ping`)。ローカルのプーラーの設定。api と worker の起動時に engine を作り、終了時に閉じる | コード | `feat/db-connection-for-pooler` | 1。ローカルのプーラーで確認済み(2026-12-22)。本番の URL は、デプロイの時期に |
 | 2b2 | **トランザクション境界の見直し(実装済み、2026-12-24。#26 でマージ。実 worker での確認は、capture と digest の両方を済ませた。42 の E6 と E7)**: capture の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。digest の weekly は、LLM の呼び出しを、接続の外に出す(状態は足さない。復旧は今のままで動く)。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([42](./42-guide-short-capture-transactions.md)) | コード | `refactor/short-capture-transactions` | 2b。設計とテストの案は 42 |
 | 2c | **RLS(実装済み、2026-12-25。ロールの分離、`set_config`、ポリシー、分離のテスト。43)**(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |

@@ -294,12 +294,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 2b | プーラー(セッションモード)に対応する DB 接続。engine の作成と終了を、起動と終了に結ぶ | 完了(#25。ローカルのプーラーで確認) |
 | 2b2 | トランザクション境界の見直し。capture と digest の job を、短い transaction に分け、AI の呼び出しを接続の外に出す。Redis が空でも、回復する | 完了(#26、#27、#28。実際の worker で、capture と digest の両方を確認。[42](./42-guide-short-capture-transactions.md)) |
 | 2c | RLS(ロールの分離、`set_config`、policy、分離のテスト) | 完了(#30、2026-12-25。api は RLS が効くロール、worker は迂回するロール。api は、実際に起動して確認した。**worker の実機の確認は、未確認**。[43](./43-guide-row-level-security.md)) |
-
-**進行中:**
-
-| 順 | 作業 | 状態 |
-| --- | --- | --- |
-| 2 | `/health/live` と `/health/ready` | ガイド([44](./44-guide-health-endpoints.md))と、RED のテストを書いた。実装は、これから |
+| 2 | `/health/live` と `/health/ready` | 実装済み(2026-12-25。ブランチ `feat/health-endpoints`、PR は未作成。live は依存を見ない 200、ready は DB に `select 1` を流して 200 か 503。OpenAPI には出さない。CI の smoke test に、live の 200 と ready の 503 を追加。DB を止めた実機の確認は済み(live 200、ready 503)。**Render の health check の振る舞いは、未確認**。[44](./44-guide-health-endpoints.md)) |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 
