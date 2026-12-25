@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from misura.ai.tokens import tokenize_sudachi
 from misura.api.dependencies import get_principal
 from misura.api.exception_handlers import register_exception_handlers
+from misura.api.health import router as health_router
 from misura.api.openapi import ProblemDetailsFastAPI, problem_responses
 from misura.api.schemas import (
     ApiResponse,
@@ -117,6 +118,7 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
         return ApiResponse(data=ProtectedResourceResponse(value=value))
 
     register_exception_handlers(app)
+    app.include_router(health_router)
     app.include_router(captures_router, prefix="/api/v1")
     app.include_router(digests_router, prefix="/api/v1")
     return app
