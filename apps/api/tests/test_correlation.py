@@ -7,17 +7,17 @@ import pytest
 import structlog
 from fastapi.testclient import TestClient
 from log_helpers import LogReader
+from structlog.contextvars import clear_contextvars, get_contextvars
+
+from misura.api.dependencies import get_principal
+from misura.api.main import create_app
+from misura.auth.principal import Principal
 from misura.core.correlation import (
     Correlation,
     bind_correlation,
     current_correlation,
     new_trace_id,
 )
-from structlog.contextvars import clear_contextvars, get_contextvars
-
-from misura.api.dependencies import get_principal
-from misura.api.main import create_app
-from misura.auth.principal import Principal
 
 _TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 

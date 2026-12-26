@@ -78,10 +78,14 @@ def test_log_outbox_enqueue_failure_serializes_uuid_fields(
         outbox_id=outbox_id,
         aggregate_id=aggregate_id,
         processing_generation=2,
+        request_id="request-1",
+        trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
     )
 
     event, fields = logger.error_calls[0]
     assert event == "outbox_enqueue_failed"
+    assert fields["request_id"] == "request-1"
+    assert fields["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
     assert fields["outbox_id"] == str(outbox_id)
     assert fields["aggregate_id"] == str(aggregate_id)
     assert fields["target_job"] == "process_capture_job"

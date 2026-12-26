@@ -5,12 +5,13 @@ from sqlalchemy import DateTime, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from misura.db.base import Base
+from misura.db.correlation import CorrelationMixin
 from misura.modules.outbox.constants import (
     OUTBOX_STATUS_PENDING,
 )
 
 
-class OutboxModel(Base):
+class OutboxModel(CorrelationMixin, Base):
     """`app.outbox_events` の 1 行。Capture とダイジェストが共有する、job の依頼の記録。
 
     依頼する側(Capture やダイジェストの repository)が、対象の行と同じ transaction で

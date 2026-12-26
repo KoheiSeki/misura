@@ -8,9 +8,9 @@ from typing import Any
 from uuid import UUID, uuid7
 
 import pytest
-from misura.core.correlation import Correlation, current_correlation
 from structlog.contextvars import clear_contextvars, get_contextvars
 
+from misura.core.correlation import Correlation, current_correlation
 from misura.modules.outbox.types import OutboxEvent
 
 recover_job = import_module("misura.jobs.recover_stalled_work")

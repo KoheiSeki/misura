@@ -31,6 +31,7 @@ from misura.api.schemas import (
 )
 from misura.auth.principal import Principal
 from misura.core.config import get_settings
+from misura.core.correlation import new_trace_id
 from misura.core.logging import configure_logging
 from misura.db.engine import dispose_engine, get_engine
 from misura.modules.captures.constants import CAPTURE_KEYWORD_BACKEND_STORED_TERMS
@@ -112,7 +113,7 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
         if matched_traceparent and matched_traceparent["trace_id"] != "0" * 32:
             trace_id = matched_traceparent["trace_id"]
         else:
-            trace_id = uuid4().hex
+            trace_id = new_trace_id()
         request.state.request_id = request_id
         request.state.trace_id = trace_id
         bind_contextvars(request_id=request_id, trace_id=trace_id)

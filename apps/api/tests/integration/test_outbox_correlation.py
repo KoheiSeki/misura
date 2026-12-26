@@ -10,13 +10,13 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4, uuid7
 
 import pytest
-from misura.core.correlation import bind_correlation
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.contextvars import clear_contextvars
 
 from misura.core.config import get_settings
+from misura.core.correlation import bind_correlation
 from misura.db.engine import dispose_engine, get_engine
 from misura.modules.captures.constants import (
     CAPTURE_AGGREGATE_TYPE,

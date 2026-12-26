@@ -1,7 +1,7 @@
 from typing import Any
 
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_job_failure
+from misura.jobs.job_logging import job_context, log_job_failure
 from misura.jobs.names import RUN_DAILY_DIGEST_JOB_NAME
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.repository import DigestRepository
@@ -31,19 +31,20 @@ async def run_daily_digest(ctx: dict[str, Any]) -> None:
         Exception: 利用者の読み出しや、行の作成に失敗した。transaction は rollback 済み。
     """
 
-    try:
-        async with session_scope() as session:
-            service = DigestService(
-                digests=DigestRepository(session=session),
-                captures=CaptureRepository(session=session),
+    with job_context(RUN_DAILY_DIGEST_JOB_NAME, request_id=None, trace_id=None):
+        try:
+            async with session_scope() as session:
+                service = DigestService(
+                    digests=DigestRepository(session=session),
+                    captures=CaptureRepository(session=session),
+                )
+                await service.schedule_due_reports()
+        except Exception as error:
+            log_job_failure(
+                job_name=RUN_DAILY_DIGEST_JOB_NAME,
+                error=error,
+                attempt=_MAX_ATTEMPTS,
+                max_attempts=_MAX_ATTEMPTS,
+                context={},
             )
-            await service.schedule_due_reports()
-    except Exception as error:
-        log_job_failure(
-            job_name=RUN_DAILY_DIGEST_JOB_NAME,
-            error=error,
-            attempt=_MAX_ATTEMPTS,
-            max_attempts=_MAX_ATTEMPTS,
-            context={},
-        )
-        raise
+            raise

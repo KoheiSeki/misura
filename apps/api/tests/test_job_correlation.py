@@ -9,8 +9,9 @@ import pytest
 import structlog
 from arq import Retry
 from log_helpers import LogReader
-from misura.core.correlation import Correlation, current_correlation
 from structlog.contextvars import clear_contextvars, get_contextvars
+
+from misura.core.correlation import Correlation, current_correlation
 
 capture_job = import_module("misura.jobs.process_capture_job")
 digest_job = import_module("misura.jobs.generate_digest_report_job")
