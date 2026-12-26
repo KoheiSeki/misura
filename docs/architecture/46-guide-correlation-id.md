@@ -2,6 +2,8 @@
 
 2026-12-26。ブランチは `feat/correlation-id`。[38](./38-production-infrastructure.md) の着手順序の 3b にあたる。このガイドは、**背景、技術の説明、設計、作業の手順、確認すること**をまとめる。`src/` は、これまでどおり、あなたが書く。私は、RED のテストと、計画、レビューを出す。ガイドの形は、[テンプレート](../templates/guide-template.md)に従う。
 
+**状態(2026-12-26):** 実装と確認が済んだ。結果は、**10**。
+
 ## 0. このガイドの読み方
 
 - **1 と 2 は、背景と技術の説明。** 2-1(ID が、どこで生まれ、どこを通るか)を、先に読む。
@@ -241,15 +243,15 @@ async def process_capture_job(
 
 ## 5. 完了の条件
 
-- [ ] 新しいテストが通る(4-2)。追従のテスト(4-3)も通る
-- [ ] 既存のテストが、すべて通る(`uv run --project . pytest --ignore=tests/integration`)
-- [ ] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)
-- [ ] 統合テスト(`-m integration`)が通る
-- [ ] `bash scripts/verify_migration.sh` が通る(新しい検証を含む)
-- [ ] `just openapi` を流しても、差分が出ない
-- [ ] ローカルで、Capture を作ると、api の `request_completed` と、worker の job のログが、同じ `requestId` と `traceId` で並ぶ(4-1 の 9)
-- [ ] `recover_stalled_work` と `run_daily_digest` のログに、実行ごとの `traceId` が付く
-- [ ] 38 の `runId` を、`traceId` に直した。11、15、45 を直した
+- [x] 新しいテストが通る(4-2)。追従のテスト(4-3)も通る
+- [x] 既存のテストが、すべて通る(`uv run --project . pytest --ignore=tests/integration`)
+- [x] CI と同じコマンドが通る: `uv run --project apps/api ruff check --no-cache apps/api/src apps/api/tests scripts`、`ruff format --no-cache --check`、`uv run --project . ty check --project . src`(`apps/api` で)
+- [x] 統合テスト(`-m integration`)が通る
+- [x] `bash scripts/verify_migration.sh` が通る(新しい検証を含む)
+- [x] `just openapi` を流しても、差分が出ない
+- [x] ローカルで、Capture を作ると、api の `request_completed` と、worker の job のログが、同じ `requestId` と `traceId` で並ぶ(4-1 の 9)
+- [x] `recover_stalled_work` と `run_daily_digest` のログに、実行ごとの `traceId` が付く
+- [x] 38 の `runId` を、`traceId` に直した。11、15、45 を直した
 - [ ] **未確認のまま、記録する:** 旧い worker と新しい relay の、入れ替えの間の失敗(3-3)。`recover_stalled_work` が、元の ID を失うことの影響
 
 ## 6. つまずいたときの症状
@@ -288,7 +290,7 @@ async def process_capture_job(
 **実験 1(arq のコードを読んだ。実行はしていない)。**
 
 - `Worker.run_job` は、job ごとに `loop.create_task` で動く。関数の呼び出しも、別の task(`create_task(function.coroutine(ctx, *args, **kwargs))`)。
-- `Retry` を受けた job は、保存された引数のまま、再び予定に入る(`self.retry_jobs and isinstance(e, Retry)` の分岐)。**未確認:** 実際に Redis を使った、再試行の後の kwargs の値(4-1 の 9 で、実際の worker で確かめる。単体のテストは、arq を使わない)。
+- `Retry` を受けた job は、保存された引数のまま、再び予定に入る(`self.retry_jobs and isinstance(e, Retry)` の分岐)。**未確認だった:** 実際に Redis を使った、再試行の後の kwargs の値。**実装後に、実際の worker で確かめた(10。2 回目の試行にも、同じ ID が付いた)。**
 
 **実験 2(使い捨てのスクリプト)。**
 
@@ -318,5 +320,46 @@ async def process_capture_job(
 
 **未確認:**
 
-- 実際の worker での、kwargs 付きの job の動き(実装後に、4-1 の 9 で確かめる)。
+- 実際の worker での、kwargs 付きの job の動き(**実装後に確かめた。10**)。
 - 旧い worker が、kwargs 付きの job を受け取ったときの、失敗の様子(3-3)。
+
+## 10. 実装の結果(2026-12-26)
+
+**できたこと。** 設計どおりに、実装した(案 A')。
+
+- **DB:** `app.outbox_events` に `request_id`(NULL 可)と `trace_id`(NOT NULL、既定は `replace(gen_random_uuid()::text, '-', '')`)、検査の制約 2 つ(`^[A-Za-z0-9._-]{1,64}$`、`^[a-f0-9]{32}$`)。migration は `20261226042651_outbox_correlation_ids.sql`。権限と RLS は、変えていない。
+- **`core/correlation.py`:** `Correlation`、`bind_correlation(*, request_id: str | None, trace_id: str)`、`current_correlation()`、`new_trace_id()`。`current_correlation()` は、読むだけで、bind も補完もしない。
+- **`db/correlation.py`:** `CorrelationMixin`。`OutboxModel(CorrelationMixin, Base)`。outbox を足す 6 か所の repository は、変えていない。
+- **relay:** `enqueue_job` に `request_id` と `trace_id` を渡す。`log_outbox_enqueue_failure` にも渡す。
+- **job:** `job_context(job_name, *, request_id, trace_id)`(`jobs/job_logging.py`)。`process_capture_job` と `generate_digest_report_job` は、kwargs を受けて、`with job_context(...)` で包む。cron の 3 つ(`relay_outbox_events`、`run_daily_digest`、`recover_stalled_work`)は、`request_id=None, trace_id=None` で包み、実行ごとに新しい trace id を使う。`names.py` に `RELAY_OUTBOX_EVENTS_JOB_NAME` を足した。
+
+**ガイドから変えた点。**
+
+- `bind_correlation` の `trace_id` は、`str`(`None` を受けない)。呼び出し元(`job_context` と、api の `request_context`)が、必ず値を渡すため。`Correlation.trace_id` は、「bind されていない」を読むために、`str | None` のまま。
+- `request_context`(api)は、`new_trace_id()` に替えた。`bind_contextvars` は、そのまま残した(`bind_correlation` への置き換えは、しなかった。動きは同じ)。
+
+**確認したこと。**
+
+| 確認 | 結果 |
+| --- | --- |
+| ruff の check と format、ty | 通る |
+| 単体テスト(`--ignore=tests/integration`) | すべて通る |
+| 統合テスト(`-m integration`) | 通る(5 件の skip は、プーラーの URL 未設定) |
+| `bash scripts/verify_migration.sh`(新しい検証を含む) | 通る |
+| `scripts/export_openapi.py` | 差分なし |
+| **実機(api と worker を起動)** | api に `x-request-id: local-check-0001` と `traceparent` を付けて Capture を作ると、`outbox_events` の行に同じ値が入った。relay が job に渡し、`process_capture_job` が、worker のロールで成功した。embedder をわざと失敗させると、`job_attempt_failed` に、`jobName`、`requestId`、`traceId` が付き、**再試行の 2 回目(`attempt: 2`)にも、同じ値が付いた** |
+
+実機の確認は、AI のキーを空にして(fake の AI)、認証だけを差し替えた api で行った(スクリプトは、リポジトリに入れていない)。外部への通信はない。確認のあと、ローカルの DB と Redis の、テスト用のデータは消した。
+
+**実装の途中で、見つけたこと。**
+
+- `process_capture_job` を `with` で包むときに、最終試行の `raise` が、`except` の外に出て、成功した job でも `RuntimeError: No active exception to reraise` になった。単体テストの 6 件の失敗で気づいた。`except` の中に戻した。
+- RED のテストの 5 ファイルで、`ruff` の `I001`(import の並び)が、通っていなかった。直した。
+
+**未確認のまま。**
+
+- 旧い worker が、kwargs 付きの job を受け取ったときの、失敗の様子(3-3)。デプロイを始めるときに確かめる。
+- Render と Vercel での、ログの検索。
+- 成功した job は、ログを出さない。そのため、worker のログだけでは、成功した job の ID が見えない(`outbox_events` と arq の結果で見る)。成功のログが要るかは、運用で必要になってから決める。
+- `recover_stalled_work` は、元のリクエストの ID を失う(新しい trace id になる)。影響は、運用で見てから判断する。
+- web から `traceparent` を送る部分と、CORS の `allow_headers` への `traceparent` の追加(web の作業で行う)。

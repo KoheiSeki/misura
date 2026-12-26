@@ -301,7 +301,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 | 順 | 作業 | 状態 |
 | --- | --- | --- |
-| 3b | Correlation ID を job に伝播(outbox の `request_id` と `trace_id`、定期バッチの実行ごとの `traceId`) | ガイド([46](./46-guide-correlation-id.md))と、RED のテスト(単体 37 件、統合 12 件、SQL の検証)を書いた(2026-12-26)。実装は、これから |
+| 3b | Correlation ID を job に伝播(outbox の `request_id` と `trace_id`、定期バッチの実行ごとの `traceId`) | 実装と確認が済んだ(2026-12-26。`feat/correlation-id`、PR はこれから)。outbox の行に `request_id` と `trace_id` を持たせ、relay が job に渡し、worker の job のログに、api と同じ `requestId` と `traceId` が付く。定期バッチは、実行ごとに `traceId` を作る。api と worker を実際に起動して確認した(`process_capture_job` を worker のロールで実行、`Retry` の後も ID が残る)。**旧い worker と新しい relay の入れ替え時の失敗と、Render のログ検索は、未確認**。[46](./46-guide-correlation-id.md) |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 

@@ -294,7 +294,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 2b2 | **トランザクション境界の見直し(実装済み、2026-12-24。#26 でマージ。実 worker での確認は、capture と digest の両方を済ませた。42 の E6 と E7)**: capture の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。digest の weekly は、LLM の呼び出しを、接続の外に出す(状態は足さない。復旧は今のままで動く)。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([42](./42-guide-short-capture-transactions.md)) | コード | `refactor/short-capture-transactions` | 2b。設計とテストの案は 42 |
 | 2c | **RLS(実装済み、2026-12-25。ロールの分離、`set_config`、ポリシー、分離のテスト。43)**(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
 | 3 | **JSON 構造化ログ、request ID と trace ID(実装済み、2026-12-26。45)** | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
-| 3b | **Correlation ID を job に伝播(outbox の `request_id` と `trace_id`、定期バッチの実行ごとの `traceId`)(4-10。ガイド 46)** | コード | `feat/correlation-id` | 3(完了、#32) |
+| 3b | **Correlation ID を job に伝播(実装済み、2026-12-26。outbox の `request_id` と `trace_id`、定期バッチの実行ごとの `traceId`)(4-10。ガイド 46)** | コード | `feat/correlation-id` | 3(完了、#32) |
 | 4 | 利用者ごとの rate limit(1 分あたり。ライブラリ + Redis)。あわせて、画面で、Vercel Firewall の rate limit と、OpenAI の hard limit と spend alert を設定する(4-9) | コード + 画面 | `feat/rate-limit-and-ai-cost-cap` | なし。Redis(1)。**公開の前に要る** |
 | 4b | AI 使用量の記録(テーブル、3 つの port に使用量、記録)と、profile の表示(2 つの PR)(4-10) | コード | `feat/ai-usage`、`feat/usage-display` | 2c |
 | 5 | Sentry(web、api、worker)と、release の識別子(commit SHA)。1 で決めた、指標の出し方 | コード | `feat/sentry` | 1。Sentry の project(画面) |
