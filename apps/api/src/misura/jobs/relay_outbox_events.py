@@ -3,8 +3,12 @@ from typing import Any
 from arq.connections import ArqRedis
 
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_outbox_enqueue_failure
-from misura.jobs.names import GENERATE_DIGEST_REPORT_JOB_NAME, PROCESS_CAPTURE_JOB_NAME
+from misura.jobs.job_logging import job_context, log_outbox_enqueue_failure
+from misura.jobs.names import (
+    GENERATE_DIGEST_REPORT_JOB_NAME,
+    PROCESS_CAPTURE_JOB_NAME,
+    RELAY_OUTBOX_EVENTS_JOB_NAME,
+)
 from misura.modules.digests.constants import (
     DIGEST_AGGREGATE_TYPE,
 )
@@ -17,28 +21,37 @@ _OUTBOX_BATCH_SIZE = 20
 
 
 async def relay_outbox_events(ctx: dict[str, Any]) -> None:
-    redis: ArqRedis = ctx["redis"]
+    with job_context(RELAY_OUTBOX_EVENTS_JOB_NAME, request_id=None, trace_id=None):
+        redis: ArqRedis = ctx["redis"]
 
-    async with session_scope() as session:
-        repository = OutboxRepository(session)
+        async with session_scope() as session:
+            repository = OutboxRepository(session)
 
-        events = await repository.list_pending_outbox_events(limit=_OUTBOX_BATCH_SIZE)
+            events = await repository.list_pending_outbox_events(limit=_OUTBOX_BATCH_SIZE)
 
-        for event in events:
-            job_name, job_args = _job_for(event)
-            try:
-                await redis.enqueue_job(job_name, *job_args, _job_id=f"outbox:{event.id}")
-            except Exception as error:
-                log_outbox_enqueue_failure(
-                    error=error,
-                    target_job=job_name,
-                    outbox_id=event.id,
-                    aggregate_id=event.aggregate_id,
-                    processing_generation=event.processing_generation,
-                )
-                continue
+            for event in events:
+                job_name, job_args = _job_for(event)
+                try:
+                    await redis.enqueue_job(
+                        job_name,
+                        *job_args,
+                        _job_id=f"outbox:{event.id}",
+                        request_id=event.request_id,
+                        trace_id=event.trace_id,
+                    )
+                except Exception as error:
+                    log_outbox_enqueue_failure(
+                        error=error,
+                        target_job=job_name,
+                        outbox_id=event.id,
+                        aggregate_id=event.aggregate_id,
+                        processing_generation=event.processing_generation,
+                        request_id=event.request_id,
+                        trace_id=event.trace_id,
+                    )
+                    continue
 
-            await repository.update_outbox_published(outbox_id=event.id)
+                await repository.update_outbox_published(outbox_id=event.id)
 
 
 def _job_for(event: OutboxEvent) -> tuple[str, tuple[Any, ...]]:

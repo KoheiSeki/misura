@@ -85,4 +85,6 @@ def _to_outbox_event(row: OutboxModel) -> OutboxEvent:
         aggregate_id=row.aggregate_id,
         aggregate_type=row.aggregate_type,
         processing_generation=row.processing_generation,
+        request_id=row.request_id,
+        trace_id=row.trace_id,
     )

@@ -258,7 +258,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 - **RPO は 24 時間、RTO は 8 時間。無料の範囲で対応する。** Supabase の Free には自動のバックアップが無いので、GitHub Actions の定時実行で毎日 `pg_dump` し、暗号化して Cloudflare R2 に置く。招待の前に、復旧の演習を 1 回する。Free の project が、無操作で止まる(pause)ことに注意する。
 - **運用の見える化。** `/health/pipeline`(outbox の最古の `pending` の経過時間と、長く `processing` の Capture の数。異常なら 5xx)を作る。Sentry の uptime monitor で見て、Sentry の cron monitor に、worker の定期実行が check-in する。どちらも無料の枠(各 1 つ)に収まる。
 - **AI 使用量を、今記録する。** `app.ai_usage_events`(39 の 5-4)。profile に、usage として表示する。記録と表示は、別の PR。
-- **Correlation ID を、job まで通す。** outbox に `request_id` を持たせる。定期バッチは、実行ごとに `runId` を作る。`x-request-id` は、長さと文字種を制限する。
+- **Correlation ID を、job まで通す。** outbox に `request_id` を持たせる。定期バッチは、実行ごとに `traceId` を作る(`runId` は作らない。HTTP 起因の `traceId` と、同じ名前で引くため。2026-12-26。[46](./46-guide-correlation-id.md))。`x-request-id` は、長さと文字種を制限する。
 - **CSRF。** Next.js 16.3.6 は、既知の脆弱性の修正を含み、`allowedOrigins` を設定せず、同じ origin だけを許す。認可は api が持つ。追加の対応は要らない。`httpOnly` は、要検討。
 
 ## 5. 出す順番(案)
@@ -294,7 +294,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 | 2b2 | **トランザクション境界の見直し(実装済み、2026-12-24。#26 でマージ。実 worker での確認は、capture と digest の両方を済ませた。42 の E6 と E7)**: capture の job を、claim、AI の呼び出し(接続なし)、complete の 3 つに分ける。失敗時に `pending` へ戻す。digest の weekly は、LLM の呼び出しを、接続の外に出す(状態は足さない。復旧は今のままで動く)。`recover_stalled_work` が、落ちた worker の `processing` を拾えるようにする。**Redis が空になっても、Capture が `pending` のまま残らない**ようにする([42](./42-guide-short-capture-transactions.md)) | コード | `refactor/short-capture-transactions` | 2b。設計とテストの案は 42 |
 | 2c | **RLS(実装済み、2026-12-25。ロールの分離、`set_config`、ポリシー、分離のテスト。43)**(4-10) | コード | `feat/rls` | 2b と 2b2(整った境界の上で、ロールを分ける)。プーラーでのロールの接続の確認 |
 | 3 | **JSON 構造化ログ、request ID と trace ID(実装済み、2026-12-26。45)** | コード | `feat/structured-logs` | 1。今ある `configure_logging` の確認 |
-| 3b | Correlation ID を job に伝播(outbox の `request_id`、定期バッチの `runId`)(4-10) | コード | `feat/correlation-id` | 3 |
+| 3b | **Correlation ID を job に伝播(実装済み、2026-12-26。outbox の `request_id` と `trace_id`、定期バッチの実行ごとの `traceId`)(4-10。ガイド 46)** | コード | `feat/correlation-id` | 3(完了、#32) |
 | 4 | 利用者ごとの rate limit(1 分あたり。ライブラリ + Redis)。あわせて、画面で、Vercel Firewall の rate limit と、OpenAI の hard limit と spend alert を設定する(4-9) | コード + 画面 | `feat/rate-limit-and-ai-cost-cap` | なし。Redis(1)。**公開の前に要る** |
 | 4b | AI 使用量の記録(テーブル、3 つの port に使用量、記録)と、profile の表示(2 つの PR)(4-10) | コード | `feat/ai-usage`、`feat/usage-display` | 2c |
 | 5 | Sentry(web、api、worker)と、release の識別子(commit SHA)。1 で決めた、指標の出し方 | コード | `feat/sentry` | 1。Sentry の project(画面) |

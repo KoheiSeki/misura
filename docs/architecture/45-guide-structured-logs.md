@@ -315,7 +315,7 @@
 
 **ミドルウェアの `status_code` は、一律に 500 にならない。** 想定内の例外(`ApplicationError`、`HTTPException`、`RequestValidationError`)の handler は、自作のミドルウェアの**内側**(`ExceptionMiddleware`)で動き、応答に変えるので、ミドルウェアは、本当の `status_code`(401、404、422 など)を受け取る(実測した)。`Exception` の handler だけが、**外側**(`ServerErrorMiddleware`)にあり、ミドルウェアの `finally` の後に動く。Starlette は、キーが `Exception` か `500` の handler を、外側に付ける。そのため、`request_id` と `trace_id` を、明示して渡すのは、この handler だけ。
 
-**3b への引き継ぎ。**
+**3b への引き継ぎ(2026-12-26、3b で実装済み。[46](./46-guide-correlation-id.md)。ただし、`traceparent` を web から送る部分と、CORS の `allow_headers` は、まだ)。**
 
 - web から `traceparent` を送るときは、CORS の `allow_headers`(`api/main.py`)に、`traceparent` を足す。今は、`X-Request-ID` と `Idempotency-Key` だけ。足さないと、ブラウザの preflight で弾かれる。
 - 定期バッチは、開始のときに、`traceId` を作る。outbox の `request_id` と `trace_id` を、job に引き継ぐ。

@@ -197,12 +197,14 @@ Capture の処理依頼を、arq へ配送するまでの待ち行列。Capture 
 | `available_at` | `timestamptz` | NO | `now()` | この時刻以降に配送してよい |
 | `published_at` | `timestamptz` | YES | — | 配送した時刻 |
 | `created_at` | `timestamptz` | NO | `now()` | 作成時刻 |
+| `request_id` | `text` | YES | — | 依頼のもとになったリクエストの `x-request-id`。定期バッチ起因の行では NULL。1〜64 文字の `[A-Za-z0-9._-]`。`20261226042651_outbox_correlation_ids.sql` で追加。[46](./46-guide-correlation-id.md) |
+| `trace_id` | `text` | NO | 32 桁の 16 進数(`gen_random_uuid()` から `-` を除く) | 依頼のもとになった処理の trace id。小文字の 16 進数 32 桁。api は、`CorrelationMixin` が、リクエストの値を入れる。DB の既定値は、SQL を直接流したときの保険。同上 |
 
 制約・付属物:
 
 - PK: `id`
 - FK: `user_id → app.profiles(user_id)` `ON DELETE CASCADE`、`aggregate_id → app.captures(id)` `ON DELETE CASCADE`
-- `ck_outbox_events__aggregate_type`、`ck_outbox_events__event_type`、`ck_outbox_events__processing_generation`、`ck_outbox_events__status`
+- `ck_outbox_events__aggregate_type`、`ck_outbox_events__event_type`、`ck_outbox_events__processing_generation`、`ck_outbox_events__status`、`ck_outbox_events__request_id`(`^[A-Za-z0-9._-]{1,64}$`)、`ck_outbox_events__trace_id`(`^[a-f0-9]{32}$`)
 - index: `ix_outbox_events__pending_available`（`available_at`, `id`、`status = 'pending'` の行だけ）
 - 権限: `anon` / `authenticated` は不可。`hibi_runtime` は SELECT/INSERT/UPDATE/DELETE
 

@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.factory import build_review_summarizer
 from misura.ai.review_summary import ReviewProviderError
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_final_failure_not_recorded, log_job_failure
+from misura.jobs.job_logging import job_context, log_final_failure_not_recorded, log_job_failure
 from misura.jobs.names import GENERATE_DIGEST_REPORT_JOB_NAME
 from misura.jobs.retry import retry_delay
 from misura.modules.captures.repository import CaptureRepository
@@ -21,7 +21,13 @@ from misura.modules.digests.repository import DigestRepository
 from misura.modules.digests.service import DigestService
 
 
-async def generate_digest_report_job(ctx: dict[str, Any], report_id: UUID) -> None:
+async def generate_digest_report_job(
+    ctx: dict[str, Any],
+    report_id: UUID,
+    *,
+    request_id: str | None = None,
+    trace_id: str | None = None,
+) -> None:
     """ダイジェストまたは週次レビューの中身を 1 回作り、失敗したら指数バックオフで再試行させる。
 
     outbox の relay が、行を作ったあとに投入する。引数は `report_id` だけで、`user_id` や
@@ -56,52 +62,53 @@ async def generate_digest_report_job(ctx: dict[str, Any], report_id: UUID) -> No
         Exception: 最終試行で失敗した。元の例外をそのまま送出する。
     """
 
-    attempt = int(ctx["job_try"])
+    with job_context(GENERATE_DIGEST_REPORT_JOB_NAME, request_id=request_id, trace_id=trace_id):
+        attempt = int(ctx["job_try"])
 
-    # 通常はarqが実行前に止めるが、防御的に何もしない
-    if attempt > DIGEST_GENERATION_MAX_ATTEMPTS:
-        return
+        # 通常はarqが実行前に止めるが、防御的に何もしない
+        if attempt > DIGEST_GENERATION_MAX_ATTEMPTS:
+            return
 
-    try:
-        async with session_scope() as session:
-            service = _service(session)
-            prepared = await service.prepare_report(report_id)
-            if prepared is None:
-                return
-        composer = DigestComposer(summarizer=build_review_summarizer())
-        completion = await composer.compose(prepared)
-        async with session_scope() as session:
-            service = _service(session)
-            await service.complete_generated_report(report_id, completion)
-    except Exception as error:
-        is_final_attempt = attempt >= DIGEST_GENERATION_MAX_ATTEMPTS
-        delay = None if is_final_attempt else retry_delay(attempt)
+        try:
+            async with session_scope() as session:
+                service = _service(session)
+                prepared = await service.prepare_report(report_id)
+                if prepared is None:
+                    return
+            composer = DigestComposer(summarizer=build_review_summarizer())
+            completion = await composer.compose(prepared)
+            async with session_scope() as session:
+                service = _service(session)
+                await service.complete_generated_report(report_id, completion)
+        except Exception as error:
+            is_final_attempt = attempt >= DIGEST_GENERATION_MAX_ATTEMPTS
+            delay = None if is_final_attempt else retry_delay(attempt)
 
-        if is_final_attempt:
-            try:
-                async with session_scope() as session:
-                    repository = DigestRepository(session=session)
-                    await repository.fail_report(report_id, error_code=_error_code(error))
-            except Exception as fail_report_error:
-                log_final_failure_not_recorded(
-                    job_name=GENERATE_DIGEST_REPORT_JOB_NAME,
-                    error=fail_report_error,
-                    recovered_by="requeue_stalled_reports",
-                    context={"report_id": str(report_id)},
-                )
-        log_job_failure(
-            job_name=GENERATE_DIGEST_REPORT_JOB_NAME,
-            error=error,
-            attempt=attempt,
-            max_attempts=DIGEST_GENERATION_MAX_ATTEMPTS,
-            context={
-                "report_id": str(report_id),
-                "retry_delay_seconds": delay,
-            },
-        )
-        if delay is not None:
-            raise Retry(defer=delay) from error
-        raise
+            if is_final_attempt:
+                try:
+                    async with session_scope() as session:
+                        repository = DigestRepository(session=session)
+                        await repository.fail_report(report_id, error_code=_error_code(error))
+                except Exception as fail_report_error:
+                    log_final_failure_not_recorded(
+                        job_name=GENERATE_DIGEST_REPORT_JOB_NAME,
+                        error=fail_report_error,
+                        recovered_by="requeue_stalled_reports",
+                        context={"report_id": str(report_id)},
+                    )
+            log_job_failure(
+                job_name=GENERATE_DIGEST_REPORT_JOB_NAME,
+                error=error,
+                attempt=attempt,
+                max_attempts=DIGEST_GENERATION_MAX_ATTEMPTS,
+                context={
+                    "report_id": str(report_id),
+                    "retry_delay_seconds": delay,
+                },
+            )
+            if delay is not None:
+                raise Retry(defer=delay) from error
+            raise
 
 
 def _service(session: AsyncSession) -> DigestService:

@@ -12,6 +12,7 @@ from misura.ai.factory import (
 )
 from misura.db.session import session_scope
 from misura.jobs.job_logging import (
+    job_context,
     log_final_failure_not_recorded,
     log_job_failure,
     log_release_failure,
@@ -46,7 +47,12 @@ def _service(session: AsyncSession, embedder: TextEmbedder) -> CaptureService:
 
 
 async def process_capture_job(
-    ctx: dict[str, Any], capture_id: UUID, processing_generation: int
+    ctx: dict[str, Any],
+    capture_id: UUID,
+    processing_generation: int,
+    *,
+    request_id: str | None = None,
+    trace_id: str | None = None,
 ) -> None:
     """Capture の AI 処理を 1 回実行し、失敗したら指数バックオフで再試行させる。
 
@@ -71,70 +77,72 @@ async def process_capture_job(
         Retry: 最終試行より前に失敗した。待ち時間は `retry_delay` で決める。
         Exception: 最終試行で失敗した。元の例外をそのまま送出する。
     """
-    attempt = int(ctx["job_try"])
 
-    # 通常はarqが実行前に止めるが、防御的に何もしない
-    if attempt > CAPTURE_PROCESSING_MAX_ATTEMPTS:
-        return
+    with job_context(PROCESS_CAPTURE_JOB_NAME, request_id=request_id, trace_id=trace_id):
+        attempt = int(ctx["job_try"])
 
-    embedder = build_text_embedder()
-    try:
-        async with session_scope() as session:
-            claimed = await _service(session, embedder).claim_capture(
-                capture_id, processing_generation
-            )
-        if claimed is None:
+        # 通常はarqが実行前に止めるが、防御的に何もしない
+        if attempt > CAPTURE_PROCESSING_MAX_ATTEMPTS:
             return
 
-        analyzer = CaptureAnalyzer(
-            classifier=build_capture_classifier(),
-            generator=build_clarification_generator(),
-            embedder=embedder,
-        )
-        analysis = await analyzer.analyze(claimed)
-
-        async with session_scope() as session:
-            await _service(session, embedder).complete_capture(claimed, analysis)
-
-    except Exception as error:
-        is_final_attempt = attempt >= CAPTURE_PROCESSING_MAX_ATTEMPTS
-        delay = None if is_final_attempt else retry_delay(attempt)
-        context = {
-            "capture_id": str(capture_id),
-            "processing_generation": processing_generation,
-        }
-
-        if is_final_attempt:
-            try:
-                async with session_scope() as session:
-                    await _service(session, embedder).mark_processing_failed(
-                        capture_id, processing_generation
-                    )
-            except Exception as mark_processing_error:
-                log_final_failure_not_recorded(
-                    job_name=PROCESS_CAPTURE_JOB_NAME,
-                    error=mark_processing_error,
-                    recovered_by="recover_stalled_work",
-                    context=context,
+        embedder = build_text_embedder()
+        try:
+            async with session_scope() as session:
+                claimed = await _service(session, embedder).claim_capture(
+                    capture_id, processing_generation
                 )
-        log_job_failure(
-            job_name=PROCESS_CAPTURE_JOB_NAME,
-            error=error,
-            attempt=attempt,
-            max_attempts=CAPTURE_PROCESSING_MAX_ATTEMPTS,
-            context={**context, "retry_delay_seconds": delay},
-        )
+            if claimed is None:
+                return
 
-        if delay is not None:
-            try:
-                async with session_scope() as session:
-                    await _service(session, embedder).release_for_retry(
-                        capture_id, processing_generation
+            analyzer = CaptureAnalyzer(
+                classifier=build_capture_classifier(),
+                generator=build_clarification_generator(),
+                embedder=embedder,
+            )
+            analysis = await analyzer.analyze(claimed)
+
+            async with session_scope() as session:
+                await _service(session, embedder).complete_capture(claimed, analysis)
+
+        except Exception as error:
+            is_final_attempt = attempt >= CAPTURE_PROCESSING_MAX_ATTEMPTS
+            delay = None if is_final_attempt else retry_delay(attempt)
+            context = {
+                "capture_id": str(capture_id),
+                "processing_generation": processing_generation,
+            }
+
+            if is_final_attempt:
+                try:
+                    async with session_scope() as session:
+                        await _service(session, embedder).mark_processing_failed(
+                            capture_id, processing_generation
+                        )
+                except Exception as mark_processing_error:
+                    log_final_failure_not_recorded(
+                        job_name=PROCESS_CAPTURE_JOB_NAME,
+                        error=mark_processing_error,
+                        recovered_by="recover_stalled_work",
+                        context=context,
                     )
-            except Exception as release_error:
-                log_release_failure(
-                    job_name=PROCESS_CAPTURE_JOB_NAME, error=release_error, context=context
-                )
-            raise Retry(defer=delay) from error
+            log_job_failure(
+                job_name=PROCESS_CAPTURE_JOB_NAME,
+                error=error,
+                attempt=attempt,
+                max_attempts=CAPTURE_PROCESSING_MAX_ATTEMPTS,
+                context={**context, "retry_delay_seconds": delay},
+            )
 
-        raise
+            if delay is not None:
+                try:
+                    async with session_scope() as session:
+                        await _service(session, embedder).release_for_retry(
+                            capture_id, processing_generation
+                        )
+                except Exception as release_error:
+                    log_release_failure(
+                        job_name=PROCESS_CAPTURE_JOB_NAME, error=release_error, context=context
+                    )
+                raise Retry(defer=delay) from error
+
+            raise

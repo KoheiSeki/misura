@@ -18,3 +18,5 @@ class OutboxEvent:
     aggregate_id: UUID
     aggregate_type: str
     processing_generation: int
+    request_id: str | None
+    trace_id: str

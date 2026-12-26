@@ -6,7 +6,7 @@ import structlog
 
 from misura.core.timezone import utc_now
 from misura.db.session import session_scope
-from misura.jobs.job_logging import log_job_failure
+from misura.jobs.job_logging import job_context, log_job_failure
 from misura.jobs.names import RECOVER_STALLED_WORK_JOB_NAME
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.repository import DigestRepository
@@ -45,30 +45,31 @@ async def recover_stalled_work(ctx: dict[str, Any]) -> None:
         Exception: 回復の読み出しや更新に失敗した。transaction は rollback 済み。
     """
 
-    stalled_before = utc_now() - STALLED_AFTER
+    with job_context(RECOVER_STALLED_WORK_JOB_NAME, request_id=None, trace_id=None):
+        stalled_before = utc_now() - STALLED_AFTER
 
-    try:
-        async with session_scope() as session:
-            recovered = await CaptureRepository(session=session).recover_stalled_captures(
-                stalled_before=stalled_before, outbox_id_factory=uuid7
+        try:
+            async with session_scope() as session:
+                recovered = await CaptureRepository(session=session).recover_stalled_captures(
+                    stalled_before=stalled_before, outbox_id_factory=uuid7
+                )
+                requeued = await DigestRepository(session=session).requeue_stalled_reports(
+                    stalled_before=stalled_before, outbox_id_factory=uuid7
+                )
+        except Exception as error:
+            log_job_failure(
+                job_name=RECOVER_STALLED_WORK_JOB_NAME,
+                error=error,
+                attempt=_MAX_ATTEMPTS,
+                max_attempts=_MAX_ATTEMPTS,
+                context={},
             )
-            requeued = await DigestRepository(session=session).requeue_stalled_reports(
-                stalled_before=stalled_before, outbox_id_factory=uuid7
-            )
-    except Exception as error:
-        log_job_failure(
-            job_name=RECOVER_STALLED_WORK_JOB_NAME,
-            error=error,
-            attempt=_MAX_ATTEMPTS,
-            max_attempts=_MAX_ATTEMPTS,
-            context={},
-        )
-        raise
+            raise
 
-    if recovered or requeued:
-        logger.info(
-            "stalled_work_recovered",
-            recovered_captures=recovered,
-            requeued_digest_reports=requeued,
-            stalled_before=stalled_before.isoformat(),
-        )
+        if recovered or requeued:
+            logger.info(
+                "stalled_work_recovered",
+                recovered_captures=recovered,
+                requeued_digest_reports=requeued,
+                stalled_before=stalled_before.isoformat(),
+            )
