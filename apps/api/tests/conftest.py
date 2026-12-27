@@ -5,10 +5,13 @@ from typing import Any
 
 import pytest
 import structlog
+from limits.aio.storage import MemoryStorage
 from log_helpers import LogReader
 
+from misura.api.dependencies import get_rate_limiter
 from misura.core.config import get_settings
 from misura.core.logging import configure_logging
+from misura.core.rate_limit import RateLimiter
 
 
 @pytest.fixture
@@ -33,3 +36,24 @@ def log_lines(monkeypatch: pytest.MonkeyPatch) -> Iterator[LogReader]:
     structlog.contextvars.clear_contextvars()
     configure_logging(service="api")
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _in_memory_rate_limiter(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """RateLimiter の保存先を、テストごとに空のメモリにする。
+
+    差し替えないと、API を呼ぶ既存のテストが、本物の Redis にカウンターを書き、
+    テストの間と、実行の間で、回数が積み上がって 429 になる。実 Redis を使う統合テストは、
+    自分で保存先を作るので、差し替えない。
+    """
+    if request.node.get_closest_marker("integration") is not None:
+        yield
+        return
+    monkeypatch.setattr(
+        RateLimiter, "from_redis_url", classmethod(lambda cls, url: cls(MemoryStorage()))
+    )
+    get_rate_limiter.cache_clear()
+    yield
+    get_rate_limiter.cache_clear()
