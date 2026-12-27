@@ -19,21 +19,9 @@ logger = structlog.getLogger(__name__)
 PROBLEM_BASE = "https://api.misura.example/problems"
 
 
-def _request_id(request: Request) -> str:
-    return request.state.request_id
-
-
-def _response(problem: ProblemDetails) -> JSONResponse:
-    return JSONResponse(
-        status_code=problem.status,
-        content=problem.model_dump(by_alias=True, exclude_none=True),
-        headers={"X-Request-ID": problem.request_id},
-        media_type="application/problem+json",
-    )
-
-
 async def handle_application_error(request: Request, error: ApplicationError) -> JSONResponse:
     pointer = getattr(error, "pointer", None)
+    retry_after = getattr(error, "retry_after_seconds", None)
     fields = None
     if pointer is not None:
         fields = [
@@ -43,6 +31,7 @@ async def handle_application_error(request: Request, error: ApplicationError) ->
                 detail=error.detail,
             )
         ]
+    headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
     return _response(
         ProblemDetails(
             type=f"{PROBLEM_BASE}/{error.problem_type}",
@@ -52,7 +41,8 @@ async def handle_application_error(request: Request, error: ApplicationError) ->
             instance=request.url.path,
             request_id=_request_id(request),
             errors=fields,
-        )
+        ),
+        headers,
     )
 
 
@@ -123,3 +113,16 @@ def register_exception_handlers(app: FastAPI) -> None:
         StarletteHTTPException, cast(HTTPExceptionHandler, handle_http_exception)
     )
     app.add_exception_handler(Exception, handle_unexpected_exception)
+
+
+def _request_id(request: Request) -> str:
+    return request.state.request_id
+
+
+def _response(problem: ProblemDetails, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(
+        status_code=problem.status,
+        content=problem.model_dump(by_alias=True, exclude_none=True),
+        headers={"X-Request-ID": problem.request_id, **(headers or {})},
+        media_type="application/problem+json",
+    )

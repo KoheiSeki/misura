@@ -7,6 +7,7 @@ from starlette.status import (
     HTTP_404_NOT_FOUND,
     HTTP_409_CONFLICT,
     HTTP_422_UNPROCESSABLE_CONTENT,
+    HTTP_429_TOO_MANY_REQUESTS,
     HTTP_500_INTERNAL_SERVER_ERROR,
 )
 
@@ -18,6 +19,7 @@ _DESCRIPTIONS = {
     HTTP_404_NOT_FOUND: "The requested resource was not found.",
     HTTP_409_CONFLICT: "Conflict.",
     HTTP_422_UNPROCESSABLE_CONTENT: "Request validation failed.",
+    HTTP_429_TOO_MANY_REQUESTS: "Too many requests.",
     HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected server error occurred.",
 }
 

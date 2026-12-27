@@ -10,6 +10,7 @@ from misura.auth.jwt_verifier import JwtVerifier, TokenVerificationError
 from misura.auth.principal import Principal
 from misura.core.config import get_settings
 from misura.core.errors import AuthenticationError
+from misura.core.rate_limit import RateLimit, RateLimiter
 from misura.db.session import session_scope
 
 _bearer = HTTPBearer(auto_error=False)
@@ -30,6 +31,20 @@ def get_jwt_verifier() -> JwtVerifier:
         allowed_algorithms=settings.allowed_jwt_algorithms,
         jwks_provider=fetch_jwks,
     )
+
+
+@lru_cache
+def get_rate_limiter() -> RateLimiter:
+    """プロセスで共有する RateLimiter を返す。
+
+    リクエストのたびに作ると、Redis の接続も毎回作り直しになるので、`lru_cache` で
+    1 つを使い回す。作るだけでは接続しないので、Redis が止まっていても、ここでは失敗しない。
+
+    Returns:
+        設定の `redis_url` を保存先にした RateLimiter。
+    """
+
+    return RateLimiter.from_redis_url(get_settings().redis_url)
 
 
 def get_principal(
@@ -64,3 +79,21 @@ async def get_user_session(
     """
     async with session_scope(user_id=principal.user_id) as session:
         yield session
+
+
+class RateLimited:
+    """ルートごとの規則で、認証した利用者の回数を数え、上限を超えたら 429 にする依存。
+
+    規則はルートごとの固定の設定なので、`__init__` で受ける。リクエストごとの値
+    (利用者と RateLimiter)は、`__call__` の引数として、FastAPI が解決する。
+    """
+
+    def __init__(self, rule: RateLimit) -> None:
+        self._rule = rule
+
+    async def __call__(
+        self,
+        principal: Principal = Depends(get_principal),
+        limiter: RateLimiter = Depends(get_rate_limiter),
+    ) -> None:
+        await limiter.check(self._rule, principal.user_id)

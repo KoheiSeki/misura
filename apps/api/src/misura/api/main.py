@@ -84,6 +84,7 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
             "X-Request-ID",
             "Idempotency-Key",
         ],
+        expose_headers=["Retry-After"],
     )
 
     @app.middleware("http")

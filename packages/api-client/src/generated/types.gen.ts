@@ -418,6 +418,10 @@ export type ListCapturesErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -466,6 +470,10 @@ export type CreateCaptureErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -513,6 +521,10 @@ export type SearchCapturesErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -552,6 +564,10 @@ export type ListTodayCapturesErrors = {
    * Request validation failed.
    */
   422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
   /**
    * An unexpected server error occurred.
    */
@@ -597,6 +613,10 @@ export type DeleteCaptureErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -639,6 +659,10 @@ export type GetCaptureErrors = {
    * Request validation failed.
    */
   422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
   /**
    * An unexpected server error occurred.
    */
@@ -685,6 +709,10 @@ export type UpdateCaptureErrors = {
    * Request validation failed.
    */
   422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
   /**
    * An unexpected server error occurred.
    */
@@ -733,6 +761,10 @@ export type RetryCaptureErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -780,6 +812,10 @@ export type AcceptCaptureScenarioErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -824,6 +860,10 @@ export type UnmarkCaptureScenarioDoneErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -867,6 +907,10 @@ export type MarkCaptureScenarioDoneErrors = {
    * Request validation failed.
    */
   422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
   /**
    * An unexpected server error occurred.
    */
@@ -916,6 +960,10 @@ export type ListDigestReportsErrors = {
    */
   422: ProblemDetails;
   /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
    * An unexpected server error occurred.
    */
   500: ProblemDetails;
@@ -963,6 +1011,10 @@ export type RetryDigestReportErrors = {
    * Request validation failed.
    */
   422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
   /**
    * An unexpected server error occurred.
    */

@@ -20,6 +20,7 @@ dependencies = [
   "pgvector>=0.5.1",
   "sudachipy>=0.7,<0.8",
   "sudachidict-core==20261015",
+  "limits[redis]>=5.8,<6",
 ]
 
 [dependency-groups]
