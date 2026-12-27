@@ -308,13 +308,14 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 | 順 | 作業 | ブランチの案 | 先に要るもの |
 | --- | --- | --- | --- |
+| 4c | **聞き返しへの返信(thread)。** 詳細に返信欄を置き、返信を、記録にぶら下がるメッセージとして保存し(新しい表。RLS 付き)、元の本文と返信を合わせて記録し直す。今の聞き返し文は、最初のメッセージとして複写する(列は残す)。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10(2026-12-28 に決定。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。ガイド [48](./48-guide-capture-replies.md) と RED のテストを書いた。**2 つの PR:** `feat/capture-replies`(DB、api、worker)と `feat/capture-replies-web`(画面)。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)) | `feat/capture-replies`、`feat/capture-replies-web` | 2c、4 |
 | 4b | AI 使用量の記録と、profile の表示(2 つの PR) | `feat/ai-usage`、`feat/usage-display` | 2c(新しい表を、最初から RLS 付きで作る) |
 | 5 | Sentry(web、api、worker)と、release の識別子 | `feat/sentry` | Sentry の project(画面) |
 | 5b | LangSmith(AI の呼び出しの trace。本番は本文を隠す) | `feat/langsmith` | 5。本文を送るかの決定 |
 | 5c | `/health/pipeline`、Sentry の uptime monitor と cron monitor | `feat/pipeline-health` | 2、5 |
 | C1 | **「Misura に聞く」チャット(LangGraph)。** 自分の記録について答えるエージェントを、LangGraph のグラフで作る。道具は、既存の検索(hybrid)、Today、ダイジェスト。データを変える操作は、確認を挟む(「Phase 14 の後」の 1) | `feat/chat-langgraph`(ガイドは、着手の前に書く) | 2c、4、4b、5b |
 
-進める順番は、**2、3、3b、4、4b、5、5c、5b、C1**(2c は完了)。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
+進める順番は、**2、3、3b、4、4c、4b、5、5c、5b、C1**(2c は完了)。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
 
 **後ろにずらす(デプロイの時期。提出の時期に合わせる):**
 
