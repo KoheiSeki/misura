@@ -8,7 +8,7 @@
 
 ## Before committing
 
-Run `just check`. It runs the web checks (format, lint, typecheck, test, build) and the api checks (ruff format, ruff check, ty, pytest). The api checks can also be run alone from the repository root:
+Run `just check` (or the equivalent commands in the root `justfile`). It runs the web checks (format, lint, typecheck, test, build) and the api checks (ruff format, ruff check, ty, pytest). The api checks can also be run alone from the repository root:
 
 ```sh
 uv run --project apps/api ruff check apps/api/src apps/api/tests scripts

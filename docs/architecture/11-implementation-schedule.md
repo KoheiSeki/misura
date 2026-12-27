@@ -297,18 +297,18 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 2 | `/health/live` と `/health/ready` | 完了(#31、2026-12-25。live は依存を見ない 200、ready は DB に `select 1` を流して 200 か 503。OpenAPI には出さない。CI の smoke test に、live の 200 と ready の 503 を追加。DB を止めた実機の確認は済み(live 200、ready 503)。**Render の health check の振る舞いは、未確認**。[44](./44-guide-health-endpoints.md)) |
 | 3 | JSON 構造化ログ、request ID と trace ID | 完了(#32、2026-12-26。api と worker の全ログを、1 行 1 JSON、camelCase で出す。`requestId` と `traceId` を、middleware で決めて、リクエスト中の全てのログに付ける。`request_completed` を 1 行出し、uvicorn のアクセスログは止めた。標準の logging のログも、同じ形。秘密の項目は、`[redacted]`。api は、実際に起動して確認した。**worker の起動の実機の確認(arq)と、Render のログ検索は、未確認**。[45](./45-guide-structured-logs.md)) |
 | 3b | Correlation ID を job に伝播 | 完了(#33、2026-12-26。outbox の行に `request_id` と `trace_id` を持たせ、relay が job に渡し、worker の job のログに、api と同じ `requestId` と `traceId` が付く。定期バッチは、実行ごとに `traceId` を作る。api と worker を実際に起動して確認した(`process_capture_job` を worker のロールで実行、`Retry` の後も ID が残る)。**旧い worker と新しい relay の入れ替え時の失敗と、Render のログ検索は、未確認**。[46](./46-guide-correlation-id.md)) |
+| 4 | 利用者ごとの rate limit(1 分と 1 時間あたり。`limits` + Redis) | 完了(#34、2026-12-28。13 の経路に、利用者ごとの回数の上限(`capture_create` 毎分 10・毎時 200、`ai_retry` 毎分 5・毎時 60、`search` 毎分 30・毎時 600、`default` 毎分 120)。超えると、429 と `Retry-After`。Redis が使えないときと、0.3 秒を超える遅れは、通して `rate_limit_unavailable` を記録(fail-open)。依存は `limits[redis]`(`implementation="redispy"`)。検索は、api が AI を同期で呼ぶので、対象に足した。api を実際に起動して確認した(11 回目が 429、Redis に繋がらなくても通る)。1 回の検査は、ローカルで 1 ms 前後。画面での設定は済み(OpenAI の hard limit と spend alert、Jev の月の上限は 5 ドル)。Vercel の rate limit は、デプロイのあと。**未確認:** 本番の Redis での往復の時間、Redis を再起動したあとの再接続、Capture 1 件あたりの AI の費用。[47](./47-guide-rate-limit.md)) |
 
 **進行中:**
 
 | 順 | 作業 | 状態 |
 | --- | --- | --- |
-| 4 | 利用者ごとの rate limit(1 分と 1 時間あたり。`limits` + Redis)。画面で、OpenAI と Jev の上限を設定 | ガイド([47](./47-guide-rate-limit.md))、テスト(単体 54 件、統合 4 件)、実装を書いた(ブランチ `feat/rate-limit-and-ai-cost-cap`。PR は、これから)。13 の経路に効く。実機で、11 回目の `createCapture` が 429 と `Retry-After: 60`、Redis に繋がらないときは通ることを確認した。1 回の検査は、ローカルで 1 ms 前後。依存は `limits[redis]`(`implementation="redispy"`。`coredis` は入れない)。**検索(`searchCaptures`)が、api で AI を同期で呼ぶので、上限の対象に足した**(毎分 30、毎時 600)。決めたこと: Redis が使えないときは通す(fail-open)、429 は `Retry-After` ヘッダーだけ(本文に秒数は入れない)、設定の切り替えは作らない。画面での設定は済んだ(2026-12-28。OpenAI の hard limit と spend alert、Jev の月の上限は 5 ドル)。Vercel の rate limit は、デプロイのあと。**未確認:** 本番の Redis での往復の時間、Redis を再起動したあとの再接続、Capture 1 件あたりの AI の費用 |
+| 4c | 聞き返しへの返信(thread)。2 つの PR(`feat/capture-replies`: DB、api、worker。`feat/capture-replies-web`: 画面) | ガイド([48](./48-guide-capture-replies.md))と RED のテストを書いた(2026-12-28)。返信は、記録にぶら下がるメッセージとして保存する(新しい表 `capture_messages`。RLS 付き)。元の本文と返信を合わせて記録し直す。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)。実装は、これから(あなた)。**未確認:** 3 回聞いたあとの AI の挙動、再分類の費用と時間 |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 
 | 順 | 作業 | ブランチの案 | 先に要るもの |
 | --- | --- | --- | --- |
-| 4c | **聞き返しへの返信(thread)。** 詳細に返信欄を置き、返信を、記録にぶら下がるメッセージとして保存し(新しい表。RLS 付き)、元の本文と返信を合わせて記録し直す。今の聞き返し文は、最初のメッセージとして複写する(列は残す)。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10(2026-12-28 に決定。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。ガイド [48](./48-guide-capture-replies.md) と RED のテストを書いた。**2 つの PR:** `feat/capture-replies`(DB、api、worker)と `feat/capture-replies-web`(画面)。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)) | `feat/capture-replies`、`feat/capture-replies-web` | 2c、4 |
 | 4b | AI 使用量の記録と、profile の表示(2 つの PR) | `feat/ai-usage`、`feat/usage-display` | 2c(新しい表を、最初から RLS 付きで作る) |
 | 5 | Sentry(web、api、worker)と、release の識別子 | `feat/sentry` | Sentry の project(画面) |
 | 5b | LangSmith(AI の呼び出しの trace。本番は本文を隠す) | `feat/langsmith` | 5。本文を送るかの決定 |
