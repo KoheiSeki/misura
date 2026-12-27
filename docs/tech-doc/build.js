@@ -8,7 +8,7 @@ const THEME = { name: "Misura Tech", headFontFace: "Arial", bodyFontFace: "Arial
   accent3: "E08A1E", accent4: "5B6B82", accent5: "9FB3C8", accent6: "B23A48", hlink: "0E7C86", folHlink: "5B6B82" } };
 const NAVY = "17233A", TEAL = "0E7C86", SLATE = "5B6B82", LIGHT = "EEF2F6", LINE = "9FB3C8", RED = "B23A48", ORANGE = "E08A1E";
 const DOC = "Misura 技術資料";
-const DATE = process.env.DOC_DATE || "2026-12-22";
+const DATE = process.env.DOC_DATE || "2026-12-28";
 
 const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE"; // 13.33 x 7.5
@@ -110,6 +110,7 @@ const entries = [];
 const add = (part, agenda, sub, fn) => entries.push({ part, agenda, sub, fn });
 const P1 = "第 1 部: DB 接続(Supabase のプーラー)";
 const P2 = "第 2 部: 非同期処理(job のトランザクション)";
+const P3 = "第 3 部: rate limit(Redis)";
 
 // 1 表紙(登録しない。最初に作る)
 const cover = () => {
@@ -396,6 +397,96 @@ add(P2, "7. digest での AI の使い方", "LLM を使うのは weekly の要�
     "timeout、接続失敗、429、5xx: 例外にして、job が再試行(最大 3 回)。最終でも失敗なら、failed(review_provider_error)",
     "応答が JSON として読めない: 再試行せず、定型文で ready",
     "要約の呼び出しは、1 試行に 1 回(呼び出しの中では再試行しない)",
+  ], RED);
+});
+
+// 10 rate limit のアーキテクチャ: 認証のあとで数え、Redis に記録し、超えたら 429
+add(P3, "8. rate limit のアーキテクチャ", "認証のあとで数える流れ、4 つの規則、Redis が使えないときの扱い", () => {
+  body("8. rate limit", "利用者ごとの回数の上限: 認証のあとで数え、Redis に記録する", "13 の経路に、規則を 1 つずつ付ける。上限を超えたら 429 と Retry-After。Redis が使えないときは、通す(fail-open)");
+  const cols = [
+    ["1", "リクエスト", "web から api へ。Authorization に JWT を付けて送る", "api", NAVY],
+    ["2", "認証", "get_principal が JWT を検証して、利用者を決める。失敗は 401(数えない)", "api", NAVY],
+    ["3", "RateLimited(規則)", "経路ごとに 1 つ。利用者と規則の組で、limiter.check を呼ぶ", "api", TEAL],
+    ["4", "Redis", "窓ごとに直近の件数を読み(test)、すべて通れば、すべてに記録(hit)", "Redis", SLATE],
+    ["5", "結果", "通れば本体へ。超えたら 429 と Retry-After。本文の検証(422)より前", "api", ORANGE],
+  ];
+  const w = 2.2, gap = 0.3325, y0 = 1.75;
+  cols.forEach((c, i) => {
+    const x = 0.5 + i * (w + gap);
+    box(SH.roundRect, { x, y: y0, w, h: 0.5, fill: { color: c[4] }, line: { color: c[4], width: 0 }, rectRadius: 0.08 });
+    txt(c[1], { x: x + 0.1, y: y0, w: w - 0.2, h: 0.5, fontSize: 13, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    box(SH.ellipse, { x: x - 0.1, y: y0 - 0.13, w: 0.32, h: 0.32, fill: { color: ORANGE }, line: { color: "FFFFFF", width: 1.5 } });
+    txt(c[0], { x: x - 0.1, y: y0 - 0.13, w: 0.32, h: 0.32, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    txt(c[2], { x, y: y0 + 0.58, w, h: 0.85, fontSize: 11, color: NAVY, align: "center", valign: "top" });
+    txt([B("使うもの: ", { color: SLATE }), { text: c[3], options: { color: SLATE } }], { x, y: y0 + 1.42, w, h: 0.25, fontSize: 10.5, align: "center" });
+    if (i < cols.length - 1) box(SH.line, { x: x + w + 0.03, y: y0 + 0.25, w: gap - 0.06, h: 0, line: { color: SLATE, width: 1.75, endArrowType: "triangle" } });
+  });
+  txt("規則は、コードの定数(同じ値を全員に)。利用者ごとの上限の表は、まだ持たない", { x: 0.5, y: 3.5, w: 12.33, h: 0.3, fontSize: 11.5, bold: true, color: ORANGE });
+  table([
+    [H("規則"), H("毎分"), H("毎時"), H("付ける経路")],
+    [L("capture_create"), T("10"), T("200"), T("createCapture")],
+    [L("ai_retry"), T("5"), T("60"), T("retryCapture、retryDigestReport")],
+    [L("search"), T("30"), T("600"), T("searchCaptures(api が埋め込みを同期で呼ぶ)")],
+    [L("default"), T("120"), T("なし"), T("残りの 9 経路")],
+  ], { x: 0.5, y: 3.95, w: 6.9, colW: [1.6, 0.7, 0.7, 3.9], rowH: 0.3 });
+  box(SH.rect, { x: 0.5, y: 5.9, w: 6.9, h: 0.95, fill: { color: "FFFFFF" }, line: { color: TEAL, width: 1.5 } });
+  txt([B("1 日の最大 = min(毎分 x 1,440、毎時 x 24)", { color: TEAL, breakLine: true }),
+    { text: "capture_create は、毎時 200 x 24 = 4,800 件。AI の費用の外側の歯止めは、OpenAI の hard limit と、Jev の月の上限(5 ドル)", options: { color: NAVY } }],
+    { x: 0.7, y: 5.9, w: 6.5, h: 0.95, fontSize: 11.5, valign: "middle" });
+  card(7.7, 3.95, 5.13, 1.55, "1 回の check", [
+    "すべての窓を、数えずに調べる。通ったときだけ、すべてに記録",
+    "複数の窓が拒否したら、いちばん長い待ち秒数を返す",
+  ], TEAL);
+  card(7.7, 5.6, 5.13, 1.25, "Redis が使えないとき", [
+    "失敗と、0.3 秒を超える遅れは、要求を通す。rate_limit_unavailable を記録",
+  ], RED);
+});
+
+// 11 Redis と limits の技術: moving window、Redis の中の形、timeout、依存の選択
+add(P3, "9. Redis と limits の技術", "moving window、Redis の中の形、止まったときの待ち", () => {
+  body("9. Redis の技術", "Redis と limits: moving window、キー、timeout", "数えるのは Python の limits。Redis は、時刻の記録を置く場所。数字は、ローカルの Redis 7.4 で測った");
+  // 左: 窓の境目
+  const x0 = 0.5, y0 = 1.65, W = 6.0, Hh = 2.95;
+  box(SH.rect, { x: x0, y: y0, w: W, h: Hh, fill: { color: LIGHT }, line: { color: LINE, width: 0.75 } });
+  txt("固定の窓だと、境目で、倍の回数が通る", { x: x0 + 0.15, y: y0 + 0.08, w: W - 0.3, h: 0.3, fontSize: 12.5, bold: true, color: NAVY });
+  const by = y0 + 1.75, mid = x0 + W / 2;
+  box(SH.line, { x: x0 + 0.3, y: by, w: W - 0.6, h: 0, line: { color: SLATE, width: 1.5 } });
+  box(SH.line, { x: mid, y: y0 + 1.15, w: 0, h: 0.95, line: { color: RED, width: 1.5, dashType: "dash" } });
+  txt("窓の境目", { x: mid - 0.7, y: y0 + 2.12, w: 1.4, h: 0.25, fontSize: 10.5, color: RED, align: "center" });
+  for (let i = 0; i < 10; i++) {
+    box(SH.rect, { x: mid - 0.12 - 0.17 * (i + 1) + 0.17, y: by - 0.32, w: 0.12, h: 0.28, fill: { color: ORANGE }, line: { color: ORANGE, width: 0 } });
+    box(SH.rect, { x: mid + 0.12 + 0.17 * i, y: by - 0.32, w: 0.12, h: 0.28, fill: { color: ORANGE }, line: { color: ORANGE, width: 0 } });
+  }
+  txt("直前の 10 回", { x: mid - 2.2, y: y0 + 1.83, w: 2.0, h: 0.25, fontSize: 10.5, color: SLATE, align: "right" });
+  txt("直後の 10 回", { x: mid + 0.2, y: y0 + 1.83, w: 2.0, h: 0.25, fontSize: 10.5, color: SLATE });
+  txt("2 秒で、20 回が通る(上限は 10 回/分)", { x: x0 + 0.15, y: y0 + 0.6, w: W - 0.3, h: 0.3, fontSize: 11.5, bold: true, color: RED, align: "center" });
+  txt([B("moving window: ", { color: TEAL }), { text: "リクエストごとの時刻を記録し、直近 60 秒の件数で数える。境目が無いので、通るのは 10 回。代わりに、1 回ごとに 1 件を Redis に置く", options: { color: NAVY } }],
+    { x: x0 + 0.15, y: y0 + 2.4, w: W - 0.3, h: 0.55, fontSize: 11, valign: "top" });
+  // 右: Redis の中の形
+  table([
+    [H("Redis の中(実測)"), H("値")],
+    [L("キー"), T("misura:ratelimit:LIMITER/capture_create/<利用者>/10/1/minute", { fontSize: 10 })],
+    [L("型と期限"), T("list(1 回の要求 = 1 要素。中身は時刻)。有効期限は、窓の長さ(毎分なら 60 秒)")],
+  ], { x: 6.83, y: 1.65, w: 6.0, colW: [1.5, 4.5], rowH: 0.3 });
+  table([
+    [H("止まったときの待ち(実測)"), H("結果")],
+    [L("timeout なし。応答しない Redis"), T("60 秒でも終わらない", BAD)],
+    [L("接続と読み取りの timeout 0.3 秒(coredis)"), T("1.74 秒(内部で再試行する)", BAD)],
+    [L("asyncio.timeout(0.3)で包む"), T("0.41 秒", GOOD)],
+    [L("通常の 1 回の check(窓 1 つ / 2 つ)"), T("中央値 0.58 ms / 1.09 ms", GOOD)],
+  ], { x: 6.83, y: 3.0, w: 6.0, colW: [3.9, 2.1], rowH: 0.3 });
+  const cw = (12.33 - 0.6) / 3, cy = 5.0, ch = 1.85;
+  card(0.5, cy, cw, ch, "redis-py を使う", [
+    "limits[redis]。arq と同じクライアントで、coredis は入らない",
+    "同期版と非同期版は別のクラス。limits.aio を使う",
+  ], TEAL);
+  card(0.5 + cw + 0.3, cy, cw, ch, "arq と同じ Redis を共有", [
+    "キーは misura:ratelimit で始め、arq と混ぜない",
+    "短い窓なので、空になっても数分で戻る。本番の往復は未確認",
+  ], SLATE);
+  card(0.5 + 2 * (cw + 0.3), cy, cw, ch, "止まっても、止めない", [
+    "失敗と 0.3 秒の遅れは、通して記録(URL は記録しない)",
+    "上限が効かない間は、OpenAI と Jev の月の上限が持つ",
   ], RED);
 });
 

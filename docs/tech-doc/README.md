@@ -27,3 +27,5 @@ OUT=~/Desktop/tech-doc.pptx node build.js   # 出力先を変える
 第 1 部は、[docs/architecture/41-guide-db-connection-for-pooler.md](../architecture/41-guide-db-connection-for-pooler.md) の内容(背景、実験の記録 E1 から E7)から作った。数字を変えるときは、先にそちらを直す。
 
 第 2 部(Capture の処理フロー)は、[docs/architecture/42-guide-short-capture-transactions.md](../architecture/42-guide-short-capture-transactions.md) の設計(3-1 から 3-9)から作った。設計を変えるときは、先にそちらを直す。
+
+第 3 部(rate limit と Redis)は、[docs/architecture/47-guide-rate-limit.md](../architecture/47-guide-rate-limit.md) の設計(3 と 10)と、実験の記録(9)から作った。数字(1.74 秒、0.41 秒、1 回の検査の時間)は、そこに出どころがある。設計を変えるときは、先にそちらを直す。
