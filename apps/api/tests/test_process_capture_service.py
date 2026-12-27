@@ -117,6 +117,10 @@ class FakeProcessCaptureRepository:
             return None
         return self.capture
 
+    async def list_conversation(self, capture_id: UUID) -> list[object]:
+        del capture_id
+        return []
+
     async def update_processing_status(
         self,
         *,
