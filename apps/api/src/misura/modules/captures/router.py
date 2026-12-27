@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.factory import (
     build_text_embedder,
 )
-from misura.api.dependencies import get_principal, get_user_session
+from misura.api.dependencies import RateLimited, get_principal, get_user_session
 from misura.api.openapi import problem_responses
+from misura.api.rate_limits import AI_RETRY, CAPTURE_CREATE, DEFAULT, SEARCH
 from misura.api.schemas import ApiResponse, ApiResponseWithMeta, CursorMeta
 from misura.auth.principal import Principal
 from misura.core.config import get_settings
@@ -80,10 +81,12 @@ def _get_capture_service(
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_409_CONFLICT,
             status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status.HTTP_429_TOO_MANY_REQUESTS,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ),
     },
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(RateLimited(rule=CAPTURE_CREATE))],
 )
 async def create_capture(
     body: CreateCaptureRequest,
@@ -123,8 +126,10 @@ async def create_capture(
         status.HTTP_404_NOT_FOUND,
         status.HTTP_409_CONFLICT,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=AI_RETRY))],
 )
 async def retry_capture(
     capture_id: UUID,
@@ -152,8 +157,10 @@ async def retry_capture(
         status.HTTP_404_NOT_FOUND,
         status.HTTP_409_CONFLICT,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def accept_capture_scenario(
     capture_id: UUID,
@@ -181,8 +188,10 @@ async def accept_capture_scenario(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_404_NOT_FOUND,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def mark_capture_scenario_done(
     capture_id: UUID,
@@ -208,8 +217,10 @@ async def mark_capture_scenario_done(
     responses=problem_responses(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def list_today_captures(
     limit: Annotated[int, Query(ge=1, le=TODAY_MAX_LIMIT)] = TODAY_DEFAULT_LIMIT,
@@ -238,8 +249,10 @@ async def list_today_captures(
     responses=problem_responses(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=SEARCH))],
 )
 async def search_captures(
     q: str = Query(min_length=1, max_length=200),
@@ -268,8 +281,10 @@ async def search_captures(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_404_NOT_FOUND,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def get_capture(
     capture_id: UUID,
@@ -293,8 +308,10 @@ async def get_capture(
         status.HTTP_400_BAD_REQUEST,
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def list_captures(
     limit: int = Query(default=20, ge=1, le=50),
@@ -326,8 +343,10 @@ async def list_captures(
         status.HTTP_404_NOT_FOUND,
         status.HTTP_409_CONFLICT,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def update_capture(
     capture_id: UUID,
@@ -357,9 +376,11 @@ async def update_capture(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_404_NOT_FOUND,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
     status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def delete_capture(
     capture_id: UUID,
@@ -383,8 +404,10 @@ async def delete_capture(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_404_NOT_FOUND,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def unmark_capture_scenario_done(
     capture_id: UUID,

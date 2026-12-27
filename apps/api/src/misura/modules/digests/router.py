@@ -5,8 +5,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.api.dependencies import get_principal, get_user_session
+from misura.api.dependencies import RateLimited, get_principal, get_user_session
 from misura.api.openapi import problem_responses
+from misura.api.rate_limits import AI_RETRY, DEFAULT
 from misura.api.schemas import ApiResponse
 from misura.auth.principal import Principal
 from misura.modules.captures.repository import CaptureRepository
@@ -53,8 +54,10 @@ def _get_digest_service(session: AsyncSession = Depends(get_user_session)) -> Di
     responses=problem_responses(
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
 )
 async def list_digest_reports(
     kind: Annotated[DigestKind | None, Query()] = None,
@@ -90,8 +93,10 @@ async def list_digest_reports(
         status.HTTP_404_NOT_FOUND,
         status.HTTP_409_CONFLICT,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         status.HTTP_500_INTERNAL_SERVER_ERROR,
     ),
+    dependencies=[Depends(RateLimited(rule=AI_RETRY))],
 )
 async def retry_digest_report(
     report_id: UUID,

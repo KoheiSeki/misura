@@ -105,7 +105,7 @@ JSONでは共通alias設定により`request_id`を`requestId`として返しま
 - `404`: リソース不存在。別ユーザー所有リソースも原則404にして存在を秘匿
 - `409`: 現在状態との競合、冪等キーとpayloadの不一致
 - `422`: field validation失敗
-- `429`: レート制限。`Retry-After`を付与
+- `429`: レート制限。`Retry-After`を付与(実装済み。type は `rate-limited`、本文に秒数は入れない。[47](./47-guide-rate-limit.md))
 - `500`: 想定外の内部エラー
 - `502`: 同期処理に必要な外部サービスの不正応答
 - `503`: 一時的に処理不能。必要に応じ`Retry-After`
