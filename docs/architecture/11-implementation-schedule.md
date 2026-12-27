@@ -303,7 +303,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 | 順 | 作業 | 状態 |
 | --- | --- | --- |
-| 4c | 聞き返しへの返信(thread)。2 つの PR(`feat/capture-replies`: DB、api、worker。`feat/capture-replies-web`: 画面) | ガイド([48](./48-guide-capture-replies.md))と RED のテストを書いた(2026-12-28)。返信は、記録にぶら下がるメッセージとして保存する(新しい表 `capture_messages`。RLS 付き)。元の本文と返信を合わせて記録し直す。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)。実装は、これから(あなた)。**未確認:** 3 回聞いたあとの AI の挙動、再分類の費用と時間 |
+| 4c | 聞き返しへの返信(thread)。2 つの PR(`feat/capture-replies`: DB、api、worker。`feat/capture-replies-web`: 画面と、web 全体の 429 の文言。RED のテストも書いた。ガイド 48 の 4-5、4-6) | ガイド([48](./48-guide-capture-replies.md))と RED のテストを書いた(2026-12-28)。返信は、記録にぶら下がるメッセージとして保存する(新しい表 `capture_messages`。RLS 付き)。元の本文と返信を合わせて記録し直す。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)。実装は、これから(あなた)。**未確認:** 3 回聞いたあとの AI の挙動、再分類の費用と時間 |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 

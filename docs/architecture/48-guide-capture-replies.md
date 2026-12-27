@@ -6,7 +6,7 @@
 
 - **1 が、背景と、今の実装。** 3 が設計(3-1 の流れの図と、表が中心)。**3-4 に、決めたこと(2026-12-28、本人)をまとめた。**
 - **4 が、作業の手順とテスト。** 4-1 の手順は、api の PR(1 つ目)。web の PR(2 つ目)は、4-5 に、範囲だけ書く。
-- **範囲(1 つ目の PR):** DB の表、api の返信と読み取り、worker の再分類。**web の画面は、2 つ目の PR。** 検索の対象に返信を入れること、聞き返しの文の質の改善、返信の取り消しや編集は、しない。
+- **範囲:** 1 つ目の PR は、DB の表、api の返信と読み取り、worker の再分類。**2 つ目の PR は、web の画面と、429 の文言**(手順は 4-5、テストは 4-6)。検索の対象に返信を入れること、聞き返しの文の質の改善、返信の取り消しや編集は、しない。
 - 確かめていないことは、「未確認」と書く。確かめたことは、何で確かめたかを書く(9)。
 
 ## 1. 背景
@@ -204,14 +204,62 @@ select id, user_id, 1, 'assistant', clarification_text, coalesce(processed_at, u
 
 返信 1 回で、AI を、最大 2 回呼ぶ(分類と聞き返し)。記録 1 件あたり、聞き返しは 3 回までなので、**最初の処理を含めて、最大で 4 回の分類と 3 回の聞き返し**。返信の API は、`AI_RETRY`(毎分 5、毎時 60)で頭打ち。1 日の最大は、`min(5 × 1,440, 60 × 24) = 1,440` 返信(1 人)。1 件あたりの費用は、**未確認**(4b で測る)。
 
-### 4-5. 2 つ目の PR(web)の範囲
+### 4-5. 2 つ目の PR(web): 手順
 
-- 詳細に「やり取り」(thread)と返信欄(画面一覧の 8 から 10)。`listCaptureMessages` と `createCaptureReply` を使う。
-- 返信を送ると、記録を `pending` として扱い、既存のポーリングで、完了を待つ。完了したら、メッセージを読み直す。
-- 返信欄は、聞き返しが残っているときだけ出す(`status = completed` で、`route = clarify` で、`clarificationText` がある)。処理中は隠す。429 と 409 の文言。
-- テスト(RED)は、2 つ目の PR に着手するときに書く。
+ブランチは `feat/capture-replies-web`(1 つ目の PR を merge したあと、`main` から作る)。**生成クライアントの再生成(1 つ目の PR の `just openapi`)が済んでいること**が前提。`apps/web` は、Next.js の古い知識が通じない版なので、`node_modules/next/dist/docs/` の該当の説明を読んでから書く(`apps/web/AGENTS.md`)。
 
-## 5. 完了の条件(1 つ目の PR)
+**今の画面の、作りの要点(コードで確認した)**
+
+| 場所 | 今のようす |
+| --- | --- |
+| `app/(app)/captures/[captureId]/page.tsx` | サーバー側で `getCaptureFromApi` し、`CaptureDetailEditor` に、本文、状態、聞き返し文(`initialClarificationText`)、シナリオを渡す |
+| `capture-detail-editor.tsx`(client) | 状態を持ち、`useCapturePolling` で、`pending` と `processing` の間、3 秒ごとに `getCaptureAction` を呼ぶ。`CaptureDetailEditorView` に、値とボタンの props を渡す |
+| `capture-detail-editor-view.tsx` | 表示だけ。聞き返し文は、段落 1 つ(`clarificationText`)で出し、あるときは、ピックアップを出さない |
+| `actions.ts`(`"use server"`) | `lib/api/capture.ts` の関数を呼び、`toActionErrorState` でエラーの文にし、成功したら `revalidatePath` |
+| `lib/api/client-error-message.ts` | 429 は、特別な文が無く、「操作を完了できませんでした」になる |
+
+**手順**
+
+1. **client の確認(1 つ目の PR のあと):** `@misura/api-client` に、`createCaptureReply`、`listCaptureMessages`、型 `CaptureMessageResponse` が出ている。
+2. **`lib/api/capture.ts`:** `replyToCaptureFromApi(captureId, body)`(`createCaptureReply`。202 を正規化)と、`listCaptureMessagesFromApi(captureId)`(`listCaptureMessages`)。`retryCaptureFromApi` と同じ形(認証の文脈が無ければ、呼ばない)。確かめ: `tests/capture-reply-api.test.ts`。
+3. **429 の文言:** `client-error-message.ts` の `presentProblem` に、429 を足す。文は「操作が続いています。少し待ってから、もう一度お試しください」の形(「少し待って」を含む)。**全ての操作に効く**(作成、更新、検索など)。再ログインや、再読み込みの導線は出さない。`Retry-After` の秒数は、今は出さない(ヘッダーを `ApiProblem` に通すと、変更が広がるため。必要になってから)。確かめ: `tests/client-error-message.test.ts`。
+4. **action:** `capture-action-state.ts` に `ReplyToCaptureActionState`(`ActionState<CaptureResponse>`)と `ListCaptureMessagesActionState`(`ActionState<CaptureMessageResponse[]>`)。`actions.ts` に、次の 2 つ。
+   - `replyToCaptureAction(captureId, body)`: id が空、または、本文が空白だけなら、API を呼ばず、「返信を入力してください。」。成功したら、`/captures` と `/captures/{id}` を `revalidatePath` して、記録を返す。**409 は、固定の文「いまは返信できません。記録を開き直してください。」**。ほかは、`toActionErrorState`(429 は、3 の文)。
+   - `listCaptureMessagesAction(captureId)`: id が空なら error。成功は、メッセージの配列。
+   確かめ: `tests/capture-reply-actions.test.ts`。
+5. **`page.tsx`:** 記録を取得したあと、`listCaptureMessagesFromApi` も呼び、`CaptureDetailEditor` に `initialMessages` で渡す。**メッセージの取得に失敗しても、ページは出す**(スレッドを出さず、今までどおり、聞き返し文だけを出す。副次の情報で、詳細全体を壊さないため)。確かめ: `tests/capture-detail-page.test.tsx`。
+6. **`CaptureDetailEditorView`:** 新しい props は、次のとおり。`messages`(`{ position, role, body, timeLabel }` の配列)、`canReply`、`replyFormProps`、`replyPending`、`replyError`。
+   - `messages` があれば、見出し「やり取り」と、`<ol>`(1 件 1 つの `<li>`)で出す。話し手は、`assistant` が「Misura」、`user` が「あなた」。時刻は `timeLabel`(`formatJstTime` の結果。例 `00:23`)。**スレッドが聞き返しを持つので、`clarificationText` の段落は出さない**(同じ文が 2 回出ないため)。`messages` が空で `clarificationText` があるときは、今までどおり段落で出す。
+   - ピックアップは、スレッドと、並べて出せる(候補が出たあと。画面一覧の 10)。聞き返しが残っているとき(`clarificationText` あり)は、出さない(今のとおり)。
+   - `canReply` のときだけ、返信欄(下端の `textarea`。`name="body"`、`maxLength=500`、見出しは `sr-only` の「返信を書く」)と、「送る」(送信中は「送っています」で、押せない)。失敗は、`role="alert"` で、欄のすぐ近くに出す。
+   - 本文は、エスケープして出す(React の通常の出力)。
+   確かめ: `tests/capture-detail-thread.test.tsx`。見た目は、画面一覧の記録の詳細の 8 から 10、設計は [33](./33-week10-5-ui-design.md)。
+7. **`CaptureDetailEditor`(client):** 次のとおり。
+   - props に `initialMessages`(API の型)を足す。状態 `messages` を持ち、`formatJstTime(createdAt)` で `timeLabel` を作って、view に渡す。
+   - `canReply = status === "completed" && Boolean(clarificationText)`。補足(`statusMessage`)は、`canReply` のとき「聞き返し」、それ以外は今までどおり(`captureStatusMessage`)。
+   - **返信の送信:** 空白だけなら、action を呼ばず、「返信を入力してください。」を出す。送ったら、`replyToCaptureAction(captureId, body)`。成功したら、状態を、返ってきた記録のもの(`pending`)にし、`clarificationText` を空にし、`listCaptureMessagesAction` で、スレッドを読み直す(**サーバーを正とする**。画面だけで、返信を足さない)。**失敗したら、欄と入力を残し、文を出す。** 既存のポーリングが、`pending` で、自動で始まる。
+   - **ポーリングの完了:** `handlePolledCapture` で、`completed` かつ `clarificationText` ありのときだけ、スレッドを読み直す(次の聞き返しが、メッセージとして増えているため)。ほかの完了(route が決まった、3 回聞いたあと)は、読み直さない(新しいメッセージが無いため。不要な呼び出しを避ける)。
+   - 処理中は、返信欄を出さず、本文の鉛筆も出さない(`editable` は、今のとおり)。
+   確かめ: `tests/capture-detail-reply.test.tsx`(jsdom。タイマーは偽物)。
+8. **目で確かめる(あなたと私):** `just dev-api`、`just dev-worker`、`just dev-web` で、聞き返しになる記録を作り、返信 → 記録中 → 次の聞き返し(または、候補)。3 回聞かれたあとは、欄が閉じること。スマホの幅でも、返信欄が、タブバーに隠れないこと(下端の固定を使う場合は、`pb-[max(2rem,env(safe-area-inset-bottom))]` と干渉しないか)。
+9. **文書(私):** 33 の「聞き返しと返信」に、実装の注意を足す。11 の 4c を完了にする。
+
+### 4-6. 2 つ目の PR(web): テスト(書いた。2026-12-28)
+
+| ファイル | 件数 | 確かめること |
+| --- | --- | --- |
+| `tests/capture-reply-api.test.ts` | 5 | 返信の送信(引数、202 の正規化、409 は失敗、認証なしは呼ばない)、メッセージの取得(引数、認証なしは呼ばない) |
+| `tests/capture-reply-actions.test.ts` | 10 | 成功と `revalidatePath`、空の返信と空の id は呼ばない、409 の固定の文、429 の文、メッセージの取得(成功、空の id、API の失敗) |
+| `tests/client-error-message.test.ts`(足した) | +2 | 429 は「少し待って」で、導線を出さず、専門用語を含まない。再ログインを出さない |
+| `tests/capture-detail-thread.test.tsx` | 9 | スレッドの順序、話し手、時刻、聞き返しが 1 回だけ、スレッドが無いときの段落、エスケープ、スレッドとピックアップの同時表示、返信欄(あり、なし、送信中、失敗) |
+| `tests/capture-detail-reply.test.tsx`(jsdom) | 8 | 聞き返し中の表示、返信欄が無い場合、送信 → 記録中 → 欄が消えて読み直し、次の聞き返しで欄が戻る、route が決まれば読み直さない、失敗で入力が残る、空白だけは呼ばない、処理中は欄なし |
+| `tests/capture-detail-page.test.tsx`(足した) | +2 | メッセージを読んで、スレッドと返信欄を出す、メッセージの取得に失敗しても詳細を出す |
+
+**既存のテストの直し:** `capture-detail-page.test.tsx` の mock に、`listCaptureMessagesFromApi`(既定は、空の配列を返す)と、2 つの新しい action を足した(今は使われないので、既存のテストは、そのまま通る)。
+
+**今の状態(RED):** 新しいテストのうち、30 件が失敗する(関数や props が無いため)。既存のテストは、すべて通る。`pnpm lint`(`tsc` と ESLint)と `format:check` は通る。
+
+## 5. 完了の条件
 
 - [ ] 新しいテストが通る(4-2)。既存のテストも、すべて通る
 - [ ] CI と同じコマンドが通る(ruff の check と format、`ty check`)
@@ -220,6 +268,13 @@ select id, user_id, 1, 'assistant', clarification_text, coalesce(processed_at, u
 - [ ] ローカルで、返信 → 再分類 → 次の聞き返し(または、ピックアップ)。3 回聞かれたあとは、聞かれない
 - [ ] 既存の `clarify` の記録(複写されたもの)に、返信できる
 - [ ] 11、15、38 を直した
+
+**2 つ目の PR(web):**
+
+- [ ] 新しいテストが通る(4-6)。既存のテストも、すべて通る(`corepack pnpm test`)
+- [ ] `just check`(format、lint、typecheck、test、build)が通る
+- [ ] ローカルで、4-5 の 8 の流れが動く(返信、次の聞き返し、3 回のあとは欄が閉じる)。429 のとき、「少し待って」の文が出る
+- [ ] 33 と 11 を直した
 
 ## 6. つまずいたときの症状
 
