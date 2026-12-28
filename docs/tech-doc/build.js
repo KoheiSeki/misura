@@ -113,6 +113,7 @@ const P2 = "第 2 部: 非同期処理(job のトランザクション)";
 const P0 = "全体像";
 const P3 = "第 3 部: rate limit(Redis)";
 const P4 = "第 4 部: 聞き返しへの返信(設計)";
+const P5 = "第 5 部: RLS(行レベルセキュリティ)";
 
 // 1 表紙(登録しない。最初に作る)
 const cover = () => {
@@ -585,6 +586,62 @@ add(P4, "10. 聞き返しのアーキテクチャ", "返信の保存、世代つ
     "本文は変えず、embedding は作り直さない",
     "返信の API は、毎分 5 回(AI_RETRY)",
   ], TEAL, 11);
+});
+
+// 11 RLS のアーキテクチャ: api は利用者を DB に伝え、policy が行を絞る。worker は迂回する
+add(P5, "11. RLS のアーキテクチャ", "利用者を tx の先頭で DB に伝え、policy で行を絞る。worker だけが迂回する", () => {
+  body("11. RLS", "RLS のアーキテクチャ: 利用者の行だけを、DB が見せる", "アプリの条件が消えても、他人の行を返さないための 2 つ目の防御。すべての表を、最初から RLS 付きで作る(docs 43)");
+  const lane = (y, color, name, role) => {
+    box(SH.rect, { x: 0.5, y, w: 12.33, h: 0.4, fill: { color }, line: { color, width: 0 } });
+    txt(name, { x: 0.65, y, w: 4, h: 0.4, fontSize: 13, bold: true, color: "FFFFFF", valign: "middle" });
+    txt(role, { x: 4.8, y, w: 7.9, h: 0.4, fontSize: 12, bold: true, color: "FFFFFF", align: "right", valign: "middle" });
+  };
+  const step = (x, y, w, h, color, n, head, text) => {
+    box(SH.rect, { x, y, w, h, fill: { color: "FFFFFF" }, line: { color, width: 1.5 } });
+    box(SH.ellipse, { x: x + 0.1, y: y + 0.1, w: 0.32, h: 0.32, fill: { color }, line: { color, width: 0 } });
+    txt(n, { x: x + 0.1, y: y + 0.1, w: 0.32, h: 0.32, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    txt(head, { x: x + 0.5, y: y + 0.08, w: w - 0.6, h: 0.36, fontSize: 12, bold: true, color: NAVY, valign: "middle" });
+    txt(text, { x: x + 0.12, y: y + 0.52, w: w - 0.24, h: h - 0.58, fontSize: 10.5, color: NAVY, valign: "top" });
+  };
+  lane(1.65, TEAL, "api", "ロール misura_runtime_user(RLS が効く)");
+  const w = 2.85, gap = (12.33 - 4 * w) / 3, y1 = 2.15, h1 = 1.35;
+  [["JWT を検証する", "get_principal が、JWT の sub を user_id にする"],
+   ["tx の先頭で、利用者を伝える", "set_config('request.jwt.claims', {sub}, true)。tx の間だけ有効"],
+   ["SQL を実行する", "アプリの user_id の条件は、残す。RLS は 2 つ目の防御"],
+   ["policy が行を絞る", "user_id = auth.uid() の行だけが、見える、書ける"]].forEach((a, i) => {
+    const x = 0.5 + i * (w + gap);
+    step(x, y1, w, h1, TEAL, String(i + 1), a[0], a[1]);
+    if (i < 3) box(SH.line, { x: x + w + 0.03, y: y1 + h1 / 2, w: gap - 0.06, h: 0, line: { color: SLATE, width: 1.75, endArrowType: "triangle" } });
+  });
+  lane(3.7, ORANGE, "worker", "ロール misura_worker_user(bypassrls で、RLS を迂回)");
+  const y2 = 4.2, h2 = 0.95;
+  step(0.5, y2, 6.05, h2, ORANGE, "A", "利用者を設定しない", "relay、recover、定期バッチは、利用者をまたいで、全行を扱う。job は、行から user_id を読んで動く");
+  step(6.78, y2, 6.05, h2, ORANGE, "B", "bypassrls は、ログインのロールに付ける", "属性は、所属(グループ)で継承されない。グループに付けると、worker が 0 行しか見えない(実際に踏んだ)");
+  card(0.5, 5.35, 3.95, 1.5, "閉じる向きに失敗する", ["設定が無い、空のとき、auth.uid() は NULL", "user_id = NULL は、どの行にも当たらず、0 行"], RED, 11);
+  card(4.69, 5.35, 3.95, 1.5, "利用者の設定が、漏れない", ["第 3 引数は true。false だと、プールの接続に残る", "接続は、次の別の利用者に使い回される"], TEAL, 11);
+  card(8.88, 5.35, 3.95, 1.5, "新しい表の作り方", ["最初から、enable row level security", "policy を付け、rls.verify.sql が、付け忘れを見つける"], SLATE, 11);
+});
+
+// 12 policy の書き方: using と with check の違い
+add(P5, "12. using と with check", "読む条件と、書く条件。他人の行は 0 行になるか、エラーになるか", () => {
+  body("12. RLS", "policy の書き方: using は「見える行」、with check は「書ける行」", "同じ条件を、両方に書く。違うのは、いつ判定されるか。表は、他人の行に当たったときの振る舞い");
+  // 左: policy の SQL
+  box(SH.rect, { x: 0.5, y: 1.7, w: 6.2, h: 2.3, fill: { color: NAVY }, line: { color: NAVY, width: 0 } });
+  const code = ["create policy capture_messages_owner", "  on app.capture_messages", "  for all to misura_runtime", "  using      (user_id = (select auth.uid()))", "  with check (user_id = (select auth.uid()));"];
+  txt(code.map((l, i) => ({ text: l, options: { breakLine: i < code.length - 1 } })),
+    { x: 0.75, y: 1.8, w: 5.8, h: 2.1, fontSize: 12.5, fontFace: "Courier New", color: "FFFFFF", valign: "middle", paraSpaceAfter: 3 });
+  // 右: 2 つの条件
+  card(6.95, 1.7, 5.88, 1.1, "using: 既存の行に、かける条件", ["select で見える行。update と delete の対象になる行", "当たらない行は、無かったことになる"], TEAL, 11);
+  card(6.95, 2.9, 5.88, 1.1, "with check: 書いたあとの行に、かける条件", ["insert する行、update で書き換えたあとの行", "当たらなければ、エラーにして、書かせない"], ORANGE, 11);
+  // 表
+  table([
+    [H("操作"), H("判定するもの"), H("他人の行のとき(他人の user_id で書くとき)")],
+    [L("select"), T("using"), T("見えない。0 行。エラーにはならない")],
+    [L("update、delete"), T("using で対象を決める"), T("対象にならない。0 行。エラーにはならない", BAD)],
+    [L("insert"), T("with check"), T("エラー: new row violates row-level security policy", BAD)],
+    [L("update の新しい値"), T("with check"), T("自分の行を、他人の user_id に書き換えると、エラー", BAD)],
+  ], { x: 0.5, y: 4.2, w: 12.33, colW: [2.2, 3.0, 7.13], rowH: 0.36 });
+  card(0.5, 6.1, 12.33, 0.8, "書き方の決まり", ["(select auth.uid()) と包むと、行ごとに呼ばず、1 回だけ評価される。to public にはせず、misura_runtime だけに効かせる"], SLATE, 11);
 });
 
 const only = process.env.ONLY ? Number(process.env.ONLY) : 0; // 確認用: ページ番号を指定すると、そのスライドだけ作る
