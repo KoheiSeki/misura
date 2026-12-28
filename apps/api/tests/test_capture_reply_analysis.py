@@ -2,7 +2,6 @@ from decimal import Decimal
 from uuid import uuid4, uuid7
 
 import pytest
-from misura.modules.captures.conversation import ConversationTurn, build_conversation_text
 
 from misura.ai.classification import Classification
 from misura.ai.embedding import Embedding
@@ -12,6 +11,7 @@ from misura.modules.captures.constants import (
     CAPTURE_MESSAGE_ROLE_ASSISTANT,
     CAPTURE_MESSAGE_ROLE_USER,
 )
+from misura.modules.captures.conversation import ConversationTurn, build_conversation_text
 
 _RAW = "牛乳"
 _QUESTION = "牛乳を、買い物のリストに入れますか。"

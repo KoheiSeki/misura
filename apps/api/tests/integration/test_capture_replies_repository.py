@@ -3,7 +3,6 @@ from decimal import Decimal
 from uuid import UUID, uuid4, uuid7
 
 import pytest
-from misura.modules.captures.conversation import ConversationTurn
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -18,6 +17,7 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
 )
+from misura.modules.captures.conversation import ConversationTurn
 from misura.modules.captures.models import CaptureMessageModel, CaptureModel
 from misura.modules.captures.policies import CAPTURE_ROUTE_POLICY_VERSION
 from misura.modules.captures.repository import CaptureRepository

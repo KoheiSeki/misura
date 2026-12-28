@@ -19,10 +19,14 @@ from misura.modules.captures.errors import (
 )
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.service import CaptureService
-from misura.modules.captures.types import Capture, CaptureMessage
+from misura.modules.captures.types import Capture, CaptureMessage, ReplyToCaptureCommand
 
 _NOW = datetime(2026, 12, 28, 0, 0, tzinfo=UTC)
 _OWNER = uuid4()
+
+
+def _reply(user_id: UUID, capture_id: UUID, body: str) -> ReplyToCaptureCommand:
+    return ReplyToCaptureCommand(user_id=user_id, capture_id=capture_id, body=body)
 
 
 def _capture(**overrides: object) -> Capture:
@@ -70,7 +74,8 @@ class _Repository:
         return self.capture
 
     async def list_messages(self, user_id: UUID, *, capture_id: UUID) -> list[CaptureMessage]:
-        del user_id, capture_id
+        if await self.get_by_id(user_id, capture_id=capture_id) is None:
+            return []
         return self.messages
 
 
@@ -88,7 +93,9 @@ async def test_reply_strips_the_body_and_books_the_reprocessing() -> None:
     capture = _capture()
     repository = _Repository(capture)
 
-    result = await _service(repository).reply_to_capture(_OWNER, capture.id, "  買い物に入れて \n")
+    result = await _service(repository).reply_to_capture(
+        _reply(_OWNER, capture.id, "  買い物に入れて \n")
+    )
 
     assert result.status == "pending"
     assert result.processing_generation == 2
@@ -104,7 +111,7 @@ async def test_reply_rejects_an_empty_body_without_touching_the_repository(body:
     repository = _Repository(capture)
 
     with pytest.raises(CaptureReplyInvalidError):
-        await _service(repository).reply_to_capture(_OWNER, capture.id, body)
+        await _service(repository).reply_to_capture(_reply(_OWNER, capture.id, body))
 
     assert repository.replies == []
 
@@ -115,9 +122,9 @@ async def test_reply_accepts_five_hundred_characters_and_rejects_more() -> None:
     repository = _Repository(capture)
     service = _service(repository)
 
-    await service.reply_to_capture(_OWNER, capture.id, "あ" * 500)
+    await service.reply_to_capture(_reply(_OWNER, capture.id, "あ" * 500))
     with pytest.raises(CaptureReplyInvalidError):
-        await service.reply_to_capture(_OWNER, capture.id, "あ" * 501)
+        await service.reply_to_capture(_reply(_OWNER, capture.id, "あ" * 501))
 
     assert len(repository.replies) == 1
 
@@ -128,7 +135,7 @@ async def test_reply_to_a_capture_that_is_not_waiting_is_a_conflict() -> None:
     repository = _Repository(capture, repliable=False)
 
     with pytest.raises(CaptureNotRepliableError):
-        await _service(repository).reply_to_capture(_OWNER, capture.id, "返信")
+        await _service(repository).reply_to_capture(_reply(_OWNER, capture.id, "返信"))
 
 
 @pytest.mark.asyncio
@@ -137,9 +144,9 @@ async def test_reply_to_a_missing_or_foreign_capture_is_not_found() -> None:
     repository = _Repository(capture, repliable=False)
 
     with pytest.raises(CaptureNotFoundError):
-        await _service(repository).reply_to_capture(uuid4(), capture.id, "返信")
+        await _service(repository).reply_to_capture(_reply(uuid4(), capture.id, "返信"))
     with pytest.raises(CaptureNotFoundError):
-        await _service(repository).reply_to_capture(_OWNER, uuid7(), "返信")
+        await _service(repository).reply_to_capture(_reply(_OWNER, uuid7(), "返信"))
 
 
 @pytest.mark.asyncio
@@ -162,8 +169,29 @@ async def test_list_messages_returns_the_thread_of_an_own_capture() -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_messages_of_an_own_capture_without_questions_is_empty() -> None:
+    capture = _capture(route="shopping", clarification_text=None)
+
+    messages = await _service(_Repository(capture)).list_capture_messages(_OWNER, capture.id)
+
+    assert messages == []
+
+
+@pytest.mark.asyncio
 async def test_list_messages_hides_a_foreign_capture_as_not_found() -> None:
     capture = _capture()
+    repository = _Repository(capture)
+    repository.messages = [
+        CaptureMessage(
+            capture_id=capture.id,
+            position=1,
+            role=CAPTURE_MESSAGE_ROLE_ASSISTANT,
+            body="買いますか。",
+            created_at=_NOW,
+        )
+    ]
 
     with pytest.raises(CaptureNotFoundError):
-        await _service(_Repository(capture)).list_capture_messages(uuid4(), capture.id)
+        await _service(repository).list_capture_messages(uuid4(), capture.id)
+    with pytest.raises(CaptureNotFoundError):
+        await _service(repository).list_capture_messages(_OWNER, uuid7())

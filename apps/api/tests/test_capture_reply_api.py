@@ -13,7 +13,7 @@ from misura.modules.captures.errors import (
     CaptureReplyInvalidError,
 )
 from misura.modules.captures.router import _get_capture_service
-from misura.modules.captures.types import Capture, CaptureMessage
+from misura.modules.captures.types import Capture, CaptureMessage, ReplyToCaptureCommand
 
 OWNER_ID = UUID("11111111-1111-4111-8111-111111111111")
 CAPTURE_ID = UUID("0198f0c2-7c1a-7000-8000-000000000001")
@@ -62,8 +62,8 @@ class FakeCaptureService:
             ),
         ]
 
-    async def reply_to_capture(self, user_id: UUID, capture_id: UUID, body: str) -> Capture:
-        self.replies.append((user_id, capture_id, body))
+    async def reply_to_capture(self, command: ReplyToCaptureCommand) -> Capture:
+        self.replies.append((command.user_id, command.capture_id, command.body))
         if self.error is not None:
             raise self.error
         return _capture()

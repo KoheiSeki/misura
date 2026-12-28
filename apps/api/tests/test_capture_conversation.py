@@ -1,15 +1,15 @@
 import pytest
+
+from misura.modules.captures.constants import (
+    CAPTURE_MESSAGE_ROLE_ASSISTANT,
+    CAPTURE_MESSAGE_ROLE_USER,
+)
 from misura.modules.captures.conversation import (
     MAX_CLARIFICATION_QUESTIONS,
     MAX_REPLY_LENGTH,
     ConversationTurn,
     build_conversation_text,
     can_ask_again,
-)
-
-from misura.modules.captures.constants import (
-    CAPTURE_MESSAGE_ROLE_ASSISTANT,
-    CAPTURE_MESSAGE_ROLE_USER,
 )
 
 

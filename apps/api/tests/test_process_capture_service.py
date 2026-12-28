@@ -34,6 +34,8 @@ from misura.modules.captures.analysis import (
     CaptureProcessingInput,
 )
 from misura.modules.captures.constants import (
+    CAPTURE_MESSAGE_ROLE_ASSISTANT,
+    CAPTURE_MESSAGE_ROLE_USER,
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
@@ -41,6 +43,7 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_PROCESSING,
     CAPTURE_TERMS_TOKENIZER_VERSION,
 )
+from misura.modules.captures.conversation import ConversationTurn
 from misura.modules.captures.policies import (
     CAPTURE_ROUTE_POLICY_VERSION,
     CAPTURE_SCENARIO_POLICY_VERSION,
@@ -70,8 +73,11 @@ class FakeProcessCaptureRepository:
         fail_processing: bool = False,
         has_embedding: bool = False,
         lose_completion: bool = False,
+        conversation: list[ConversationTurn] | None = None,
     ) -> None:
         self.lose_completion = lose_completion
+        self.conversation = conversation or []
+        self.conversation_lookups: list[UUID] = []
         self.capture = capture
         self.allow_start = allow_start
         self.fail_processing = fail_processing
@@ -117,9 +123,9 @@ class FakeProcessCaptureRepository:
             return None
         return self.capture
 
-    async def list_conversation(self, capture_id: UUID) -> list[object]:
-        del capture_id
-        return []
+    async def list_conversation(self, capture_id: UUID) -> list[ConversationTurn]:
+        self.conversation_lookups.append(capture_id)
+        return self.conversation
 
     async def update_processing_status(
         self,
@@ -738,6 +744,25 @@ async def test_claim_capture_reads_nothing_more_when_the_claim_is_lost() -> None
 
     assert profiles.lookups == []
     assert repository.embedding_lookups == []
+    assert repository.conversation_lookups == []
+
+
+@pytest.mark.asyncio
+async def test_claim_capture_puts_the_conversation_in_the_input_in_order() -> None:
+    capture = _capture(raw_text="牛乳")
+    turns = [
+        ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body="買いますか。"),
+        ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body="買い物に入れて"),
+    ]
+    repository = FakeProcessCaptureRepository(capture, conversation=turns)
+    service, _ = _parts(repository)
+
+    claimed = await service.claim_capture(capture.id, 1)
+
+    assert claimed is not None
+    assert claimed.conversation == tuple(turns)
+    assert claimed.raw_text == "牛乳"
+    assert repository.conversation_lookups == [capture.id]
 
 
 def test_the_analyzer_does_not_depend_on_the_database() -> None:
