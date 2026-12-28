@@ -177,7 +177,7 @@ select id, user_id, 1, 'assistant', clarification_text, coalesce(processed_at, u
 6. **service(あなた):** `reply_to_capture(command: ReplyToCaptureCommand)`(本文の検証 → repository → 更新できなければ、存在を読み直して、404 か 409)、`list_capture_messages`(自分の記録でなければ 404)。`claim_capture` が、`list_conversation` を呼んで、入力に入れる。確かめ: `tests/test_capture_reply_service.py`。
 7. **エラー、schema、router(あなた):** 3-1 の表のとおり。両方の経路に、429 の `responses` と、`RateLimited` を付ける。docstring は、API の利用者向け(`Args` なし)。確かめ: `tests/test_capture_reply_api.py`、`tests/test_rate_limit_routes.py`、`tests/test_rate_limit_errors.py`。
 8. **契約:** `just openapi`。差分は、2 つの操作と、2 つの型だけのはず。
-9. **ローカルで確かめる(あなたと私):** api と worker を起動して、聞き返しになる記録を作り、`curl` で、返信 → `pending` → 完了、メッセージの一覧。3 回聞かれたあと、4 回目は聞かれないこと。
+9. **ローカルで確かめる(あなたと私):** api と worker を起動して、聞き返しになる記録を作り、`curl` で、返信 → `pending` → 完了、メッセージの一覧。3 回聞かれたあと、4 回目は聞かれないこと。**済み(2026-12-28。fake の AI。9 節)**。
 10. **文書(私):** 4-3 の表と、11、15(表の一覧)、38 を直す。
 
 ### 4-2. テスト(書いた。2026-12-28)
@@ -186,17 +186,20 @@ select id, user_id, 1, 'assistant', clarification_text, coalesce(processed_at, u
 | --- | --- | --- |
 | `tests/test_capture_conversation.py` | 11 | 定数、会話の文字列の形(会話なしは `raw_text` のまま)、順序、`can_ask_again` の境界(0、1、2、3 回) |
 | `tests/test_capture_reply_analysis.py` | 8 | 会話が分類と聞き返しに渡る、embedding は `raw_text` だけ、確信が出れば聞かない、3 回未満は聞き返す、3 回のあとは聞かない |
-| `tests/test_capture_reply_service.py` | 9 | 前後の空白を除く、空と 501 文字は 422、500 文字は通る、状態が違えば 409、無い記録と他人の記録は 404、メッセージの一覧 |
+| `tests/test_capture_reply_service.py` | 10 | 前後の空白を除く、空と 501 文字は 422、500 文字は通る、状態が違えば 409、無い記録と他人の記録は 404、メッセージの一覧、自分の記録で聞き返しが無ければ空(404 にしない。実装のときに足した) |
+| `tests/test_process_capture_service.py`(足した) | +1 | `claim_capture` が、会話を順に tuple で入力に入れ、`raw_text` は変えない。claim に負けたら、会話も読まない |
 | `tests/test_capture_reply_api.py` | 11 | 認証、202 と `Location`、422 の形(`/body`)、409、404、メッセージの JSON(camelCase)、OpenAPI の operationId と 429 |
 | `tests/test_rate_limit_routes.py`(直した) | +2 | 返信は `AI_RETRY`、メッセージは `DEFAULT`。全ての経路が、規則を持つこと |
 | `tests/integration/test_capture_replies_repository.py` | 16 | 聞き返しの書き込み、返信で世代 +1 と分類の列が null、outbox、位置の連番、二重の返信は 1 回だけ、返信を受けられない 4 つの場合、他人、削除の連鎖、表の制約 |
 | `supabase/tests/capture_messages.verify.sql` | 6 ブロック | 列、主キー、外部キーの連鎖、制約の名前、制約が効く、権限 |
 
-**今の状態(RED):** 新しい単体テストは、import できず失敗する。既存のテストは、すべて通る。統合テストと SQL は、表が無いので失敗する(SQL は、表が無いことの失敗を確かめた)。
+**今の状態(2026-12-28、api の実装のあと):** 単体テスト 911 件、統合テスト 151 件(5 件は pooler の URL が無くて skip)、`capture_messages.verify.sql` の 6 ブロックが、すべて通る。web の RED のテスト(4-6)は、2 つ目の PR で通す。
+
+**実装のときに変えたこと:** service の `reply_to_capture` は、引数を並べず、`ReplyToCaptureCommand` を受ける(`UpdateCaptureCommand` に揃えた)。テストも、この形に直した。
 
 ### 4-3. 影響を受ける既存のテスト
 
-- `tests/test_process_capture_service.py` の `FakeProcessCaptureRepository` に、`list_conversation`(空を返す)を足した(`claim_capture` が呼ぶため。振る舞いは変わらず、既存のテストは、そのまま通る)。
+- `tests/test_process_capture_service.py` の `FakeProcessCaptureRepository` に、`list_conversation` を足した(`claim_capture` が呼ぶため)。既定は空で、既存のテストは、そのまま通る。実装のときに、渡す会話と、呼んだ記録(`conversation_lookups`)を持てるようにした。
 - `tests/test_rate_limit_routes.py` の `_ROUTES` に、新しい 2 経路を足した(「全ての経路が規則を持つ」テストが、経路の数を数えるため)。
 - `CaptureProcessingInput` に、既定値つきの `conversation` を足すので、既存の `==` の比較は、そのまま通る。
 
@@ -312,4 +315,19 @@ select id, user_id, 1, 'assistant', clarification_text, coalesce(processed_at, u
 | 新しい単体テスト | import で失敗する(RED)。既存の単体テストは、すべて通る |
 | `ruff` の check と format | 通る |
 
-**未確認:** 3 回聞いたあとの、実際の AI の挙動(上限に届くまで、聞き返しが続くか)。聞き返しの文の質(同じことを聞かないか)。返信を受けた再分類の、費用と時間。
+### 9-1. api の実装のあと(2026-12-28)
+
+ローカルで、api(認証だけ差し替え、RLS が効くロール)と、worker(新しいコード。AI のキーを空にして、fake の分類と聞き返し)を起動し、HTTP で確かめた。fake の分類は、知らない本文を `chat`、確信度 0.5 にするので、いつも clarify になる。
+
+| 確認 | 結果 |
+| --- | --- |
+| 記録を作る | 202。処理のあと、completed、clarify、聞き返しあり |
+| 空白だけの返信 | 422 |
+| 返信 1 回目 | 202、`Location` あり。応答は pending、`clarificationText` は null。処理のあと、2 つ目の聞き返し |
+| 処理を待つ間の、2 回目の送信 | 409 |
+| 返信 2 回目、3 回目 | 202。2 回目のあとは、3 つ目の聞き返し。**3 回目のあとは、completed、clarify のまま、`clarificationText` は null**(上限) |
+| 4 回目の返信 | 409(`capture-not-repliable`)。続けて送った 1 回目は、毎分 5 回の `AI_RETRY` に当たって 429 |
+| メッセージの一覧 | 200。position 1 から 6 の順で、assistant と user が交互。無い記録は 404 |
+| DB | 世代は 4、outbox は世代 1 から 4 の 4 行が published。worker と api のログに、error は無い |
+
+**未確認:** 本物の AI での挙動(返信で分類が決まるか、3 回まで聞き返しが続くか、同じことを聞かないか)。返信を受けた再分類の、費用と時間。
