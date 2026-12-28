@@ -58,6 +58,16 @@ export type ApiResponseUserResponse = {
 };
 
 /**
+ * ApiResponse[list[CaptureMessageResponse]]
+ */
+export type ApiResponseListCaptureMessageResponse = {
+  /**
+   * Data
+   */
+  data: Array<CaptureMessageResponse>;
+};
+
+/**
  * ApiResponse[list[CaptureResponse]]
  */
 export type ApiResponseListCaptureResponse = {
@@ -78,13 +88,42 @@ export type ApiResponseListDigestReportResponse = {
 };
 
 /**
+ * CaptureMessageResponse
+ *
+ * 記録に付いた、聞き返しか返信の 1 件。
+ *
+ * position は記録の中での順番で、1 から始まる。一覧は position の昇順。role は
+ * assistant(Misura の聞き返し)か user(利用者の返信)。null になる値は無い。
+ */
+export type CaptureMessageResponse = {
+  /**
+   * Body
+   */
+  body: string;
+  /**
+   * Createdat
+   */
+  createdAt: string;
+  /**
+   * Position
+   */
+  position: number;
+  /**
+   * Role
+   */
+  role: "assistant" | "user";
+};
+
+/**
  * CaptureResponse
  *
  * 記録 1 件。
  *
  * status は pending、processing、completed、failed のいずれか。category、route、
  * urgency、confidence、policyVersion、questionVersion、processedAt は、処理が
- * 終わるまで null。clarificationText は、route が clarify のときだけ入る。
+ * 終わるまで null。clarificationText は、route が clarify で、答えを待つ聞き返しが
+ * あるときだけ入る。返信を送ったあとの再処理の間と、聞き返しが 3 回に達したあとは、
+ * route が clarify でも null。
  * scenario は、completed で route が shopping、reminder、expense のときだけ入る。
  */
 export type CaptureResponse = {
@@ -141,6 +180,22 @@ export type CaptureResponse = {
    * Urgency
    */
   urgency?: string | null;
+};
+
+/**
+ * CreateCaptureReplyRequest
+ *
+ * 聞き返しへの返信の入力。
+ *
+ * body は前後の空白を除いて 1 文字以上 500 文字以下。違反は 422 で、errors の pointer は
+ * /body。返信できるのは、completed で route が clarify、かつ clarificationText が入っている
+ * 記録だけ。
+ */
+export type CreateCaptureReplyRequest = {
+  /**
+   * Body
+   */
+  body: string;
 };
 
 /**
@@ -730,6 +785,106 @@ export type UpdateCaptureResponses = {
 
 export type UpdateCaptureResponse =
   UpdateCaptureResponses[keyof UpdateCaptureResponses];
+
+export type ListCaptureMessagesData = {
+  body?: never;
+  path: {
+    /**
+     * Capture Id
+     */
+    capture_id: string;
+  };
+  query?: never;
+  url: "/api/v1/captures/{capture_id}/messages";
+};
+
+export type ListCaptureMessagesErrors = {
+  /**
+   * Authentication failed.
+   */
+  401: ProblemDetails;
+  /**
+   * The requested resource was not found.
+   */
+  404: ProblemDetails;
+  /**
+   * Request validation failed.
+   */
+  422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
+   * An unexpected server error occurred.
+   */
+  500: ProblemDetails;
+};
+
+export type ListCaptureMessagesError =
+  ListCaptureMessagesErrors[keyof ListCaptureMessagesErrors];
+
+export type ListCaptureMessagesResponses = {
+  /**
+   * Successful Response
+   */
+  200: ApiResponseListCaptureMessageResponse;
+};
+
+export type ListCaptureMessagesResponse =
+  ListCaptureMessagesResponses[keyof ListCaptureMessagesResponses];
+
+export type CreateCaptureReplyData = {
+  body: CreateCaptureReplyRequest;
+  path: {
+    /**
+     * Capture Id
+     */
+    capture_id: string;
+  };
+  query?: never;
+  url: "/api/v1/captures/{capture_id}/replies";
+};
+
+export type CreateCaptureReplyErrors = {
+  /**
+   * Authentication failed.
+   */
+  401: ProblemDetails;
+  /**
+   * The requested resource was not found.
+   */
+  404: ProblemDetails;
+  /**
+   * Conflict.
+   */
+  409: ProblemDetails;
+  /**
+   * Request validation failed.
+   */
+  422: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
+   * An unexpected server error occurred.
+   */
+  500: ProblemDetails;
+};
+
+export type CreateCaptureReplyError =
+  CreateCaptureReplyErrors[keyof CreateCaptureReplyErrors];
+
+export type CreateCaptureReplyResponses = {
+  /**
+   * Successful Response
+   */
+  202: ApiResponseCaptureResponse;
+};
+
+export type CreateCaptureReplyResponse =
+  CreateCaptureReplyResponses[keyof CreateCaptureReplyResponses];
 
 export type RetryCaptureData = {
   body?: never;

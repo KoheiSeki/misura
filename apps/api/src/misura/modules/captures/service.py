@@ -29,10 +29,13 @@ from misura.modules.captures.constants import (
     HYBRID_KEYWORD_WEIGHT_STORED_TERMS,
     HYBRID_RRF_K,
 )
+from misura.modules.captures.conversation import MAX_REPLY_LENGTH
 from misura.modules.captures.errors import (
     CaptureNotEditableError,
     CaptureNotFoundError,
+    CaptureNotRepliableError,
     CaptureNotRetryableError,
+    CaptureReplyInvalidError,
     CaptureTextInvalidError,
     IdempotencyKeyConflictError,
     IdempotencyKeyInvalidError,
@@ -55,10 +58,12 @@ from misura.modules.captures.search_terms import count_terms, rank_by_stored_ter
 from misura.modules.captures.today import rank_today
 from misura.modules.captures.types import (
     Capture,
+    CaptureMessage,
     CapturePage,
     CreateCaptureCommand,
     CreateCaptureResult,
     ListCapturesQuery,
+    ReplyToCaptureCommand,
     SearchCapturesQuery,
     TodayCapturesQuery,
     UpdateCaptureCommand,
@@ -201,7 +206,8 @@ class CaptureService:
 
         route は解析してからでないと分からないので、タイムゾーンは、route に関係なく
         読む。embedding は、同じ本文のものが保存済みかだけを調べ、作り直しの要否を入力
-        に入れる。
+        に入れる。これまでの聞き返しと返信も、この transaction で読んで、入力に入れる。
+        解析の間は DB を読めないため。CAS に負けたときは、どれも読まない。
 
         Args:
             capture_id: 処理する Capture。
@@ -233,6 +239,7 @@ class CaptureService:
         has_embedding = await self._repository.has_same_content_embedding(
             capture.user_id, capture_id=capture_id, text=capture.raw_text
         )
+        conversation = await self._repository.list_conversation(capture_id)
         return CaptureProcessingInput(
             capture_id=capture.id,
             user_id=capture.user_id,
@@ -240,6 +247,7 @@ class CaptureService:
             processing_generation=capture.processing_generation,
             timezone=timezone,
             has_same_content_embedding=has_embedding,
+            conversation=tuple(conversation),
         )
 
     async def get_capture(self, user_id: UUID, capture_id: UUID) -> Capture:
@@ -299,6 +307,29 @@ class CaptureService:
             next_cursor = self._encode_cursor(last.created_at, last.id)
 
         return CapturePage(items=items, next_cursor=next_cursor, has_next_page=has_next_page)
+
+    async def list_capture_messages(self, user_id: UUID, capture_id: UUID) -> list[CaptureMessage]:
+        """所有者の Capture に付いた、聞き返しと返信を、古い順に返す。
+
+        先に Capture を読んで、所有者の記録かを確かめる。メッセージの一覧は、記録が無いとき、
+        他人の記録のとき、メッセージが無いときの、どれも空になり、区別できないため。他人の
+        Capture は存在を知らせないため、存在しない場合と同じ扱いにする。
+
+        Args:
+            user_id: 所有者。
+            capture_id: メッセージを読む Capture。
+
+        Returns:
+            メッセージの list。聞き返しの無い記録なら空。
+
+        Raises:
+            CaptureNotFoundError: 存在しない、または他人の Capture。
+        """
+
+        capture = await self._repository.get_by_id(user_id, capture_id=capture_id)
+        if capture is None:
+            raise CaptureNotFoundError(capture_id)
+        return await self._repository.list_messages(user_id, capture_id=capture_id)
 
     async def list_today_captures(self, query: TodayCapturesQuery) -> list[Capture]:
         """今日やることを、優先度の高い順に最大 limit 件の Capture で返す。
@@ -453,6 +484,42 @@ class CaptureService:
             raise CaptureNotFoundError(capture_id)
 
         raise CaptureNotRetryableError()
+
+    async def reply_to_capture(self, command: ReplyToCaptureCommand) -> Capture:
+        """聞き返しへの返信を受け付け、Capture の AI 処理を、もう一度キューに載せる。
+
+        本文は、前後の空白を除いてから検証する。空、または `MAX_REPLY_LENGTH`(500)文字を
+        超える本文は、repository を呼ばずに拒否する。DB の check 制約でも弾けるが、制約違反は
+        500 になるため、利用者に直せる 422 を、先に返す。
+
+        返信できる状態かどうかは、repository の更新条件で判定する。返信できなかったときだけ
+        読み直し、存在しないのか、返信できない状態なのかを区別する。先に読んでから判定すると、
+        同時の 2 回の送信が、どちらも判定を通るため。
+
+        Args:
+            command: 返信の入力。
+
+        Returns:
+            返信を受け付けた後の Capture。pending で、世代が 1 つ進んでいる。
+
+        Raises:
+            CaptureReplyInvalidError: 本文が空、または長すぎるとき。
+            CaptureNotFoundError: 存在しない、または他人の Capture。
+            CaptureNotRepliableError: 返信を待つ聞き返しが無い Capture。完了前、聞き返しの
+                無い完了、返信済みで再処理を待つ Capture が当たる。
+        """
+
+        stripped_body = self._validate_reply_body(command.body)
+        capture = await self._repository.reply_to_clarification(
+            command.user_id, capture_id=command.capture_id, body=stripped_body, outbox_id=uuid7()
+        )
+        if capture is not None:
+            return capture
+
+        current = await self._repository.get_by_id(command.user_id, capture_id=command.capture_id)
+        if current is None:
+            raise CaptureNotFoundError(command.capture_id)
+        raise CaptureNotRepliableError()
 
     async def release_for_retry(self, capture_id: UUID, generation: int) -> None:
         """処理に失敗した Capture を、同じ世代の pending に戻す。
@@ -856,3 +923,21 @@ class CaptureService:
                 tokenizer_version=CAPTURE_TERMS_TOKENIZER_VERSION,
             )
         )
+
+    def _validate_reply_body(self, body: str) -> str:
+        """返信の本文の前後の空白を除き、長さを検証する。
+
+        Args:
+            body: 返信の本文。
+
+        Returns:
+            前後の空白を除いた本文。
+
+        Raises:
+            CaptureReplyInvalidError: 除いたあとの本文が空、または `MAX_REPLY_LENGTH` を超えるとき。
+        """
+
+        stripped_body = body.strip()
+        if not stripped_body or len(stripped_body) > MAX_REPLY_LENGTH:
+            raise CaptureReplyInvalidError()
+        return stripped_body

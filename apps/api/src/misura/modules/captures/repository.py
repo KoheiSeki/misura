@@ -10,7 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.embedding import Embedding
 from misura.modules.captures.constants import (
     CAPTURE_AGGREGATE_TYPE,
+    CAPTURE_MESSAGE_ROLE_ASSISTANT,
+    CAPTURE_MESSAGE_ROLE_USER,
     CAPTURE_PROCESSING_REQUESTED,
+    CAPTURE_ROUTE_CLARIFY,
     CAPTURE_SCENARIO_STATUS_ACCEPTED,
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
@@ -18,8 +21,10 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
 )
+from misura.modules.captures.conversation import ConversationTurn
 from misura.modules.captures.models import (
     CaptureEmbeddingModel,
+    CaptureMessageModel,
     CaptureModel,
     CaptureScenarioModel,
     CaptureTermModel,
@@ -30,6 +35,7 @@ from misura.modules.captures.search import SearchDocument
 from misura.modules.captures.today import TodayCandidate
 from misura.modules.captures.types import (
     Capture,
+    CaptureMessage,
     CaptureScenario,
 )
 from misura.modules.outbox.models import OutboxModel
@@ -287,6 +293,55 @@ class CaptureRepository:
             for capture_id, urgency_score, due_at, created_at in result.all()
         ]
 
+    async def list_messages(self, user_id: UUID, *, capture_id: UUID) -> list[CaptureMessage]:
+        """所有者の Capture に付いた、聞き返しと返信を、position の順に読む。
+
+        記録が無いときと、別ユーザーの記録のときは、どちらも空の list を返す。メッセージの
+        無い記録と区別しない。区別が要るとき(404 を返すかどうか)は、呼び出し側が、先に
+        `get_by_id` で記録を確かめる。
+
+        Args:
+            user_id: 所有者。別ユーザーの行は読まない。
+            capture_id: Capture の id。
+
+        Returns:
+            メッセージの list。古い順。無ければ空。
+        """
+
+        stmt = (
+            select(CaptureMessageModel)
+            .where(
+                CaptureMessageModel.capture_id == capture_id, CaptureMessageModel.user_id == user_id
+            )
+            .order_by(CaptureMessageModel.position)
+        )
+        rows = await self._session.scalars(stmt)
+        return [_to_capture_message(row) for row in rows]
+
+    async def list_conversation(self, capture_id: UUID) -> list[ConversationTurn]:
+        """Worker が解析に渡す、記録のやり取りを、position の順に読む。
+
+        `claim_capture` が、記録を processing にする transaction の中で呼ぶ。解析の間は
+        DB 接続を持たないので、ここで読んだものだけが、解析器に渡る。Worker は利用者を
+        またいで動くので、所有者では絞らない(`get_by_capture_id` と同じ)。
+
+        話し手と本文だけを返す。position と時刻は、AI に渡す文字列に要らないため。
+
+        Args:
+            capture_id: Capture の id。
+
+        Returns:
+            やり取りの list。古い順。無ければ空。
+        """
+
+        stmt = (
+            select(CaptureMessageModel.role, CaptureMessageModel.body)
+            .where(CaptureMessageModel.capture_id == capture_id)
+            .order_by(CaptureMessageModel.position)
+        )
+        rows = await self._session.execute(stmt)
+        return [ConversationTurn(role=row.role, body=row.body) for row in rows]
+
     async def create_capture(
         self,
         user_id: UUID,
@@ -323,12 +378,11 @@ class CaptureRepository:
             idempotency_key=idempotency_key,
             request_hash=request_hash,
         )
-        outbox = OutboxModel(
-            id=outbox_id,
-            user_id=user_id,
-            aggregate_id=capture_id,
-            aggregate_type=CAPTURE_AGGREGATE_TYPE,
-            event_type=CAPTURE_PROCESSING_REQUESTED,
+        outbox = _processing_outbox(
+            outbox_id=outbox_id,
+            user_id=capture.user_id,
+            capture_id=capture.id,
+            processing_generation=1,
         )
         self._session.add(capture)
         self._session.add(outbox)
@@ -479,16 +533,13 @@ class CaptureRepository:
         if row is None:
             return None
 
-        self._session.add(
-            OutboxModel(
-                id=outbox_id,
-                user_id=user_id,
-                aggregate_id=capture_id,
-                aggregate_type=CAPTURE_AGGREGATE_TYPE,
-                event_type=CAPTURE_PROCESSING_REQUESTED,
-                processing_generation=row.processing_generation,
-            )
+        outbox = _processing_outbox(
+            outbox_id=outbox_id,
+            user_id=row.user_id,
+            capture_id=row.id,
+            processing_generation=row.processing_generation,
         )
+        self._session.add(outbox)
         await self._session.flush()
 
         return _to_capture(row)
@@ -537,16 +588,13 @@ class CaptureRepository:
         )
         rows = (await self._session.scalars(stmt)).all()
         for row in rows:
-            self._session.add(
-                OutboxModel(
-                    id=outbox_id_factory(),
-                    user_id=row.user_id,
-                    aggregate_type=CAPTURE_AGGREGATE_TYPE,
-                    aggregate_id=row.id,
-                    event_type=CAPTURE_PROCESSING_REQUESTED,
-                    processing_generation=row.processing_generation,
-                )
+            outbox = _processing_outbox(
+                outbox_id=outbox_id_factory(),
+                user_id=row.user_id,
+                capture_id=row.id,
+                processing_generation=row.processing_generation,
             )
+            self._session.add(outbox)
         await self._session.flush()
         return len(rows)
 
@@ -572,6 +620,12 @@ class CaptureRepository:
         更新する。分類の列、緊急度、聞き返し文を同じ UPDATE で書き、続けて、
         シナリオと embedding を同じ transaction で書く。
 
+        聞き返し文があるときは、assistant のメッセージとして、記録の中の次の position
+        (最大 + 1)にも足す。`clarification_text` の列は、一覧と、返信を受けるかの判定に使う
+        最新の聞き返しの写し。メッセージは、詳細の thread と、次の解析が読むやり取りの履歴。
+        UPDATE が当たらなかったとき(世代が古い job など)は、メッセージも足さない。足すと、
+        古い job の聞き返しが、履歴に残るため。
+
         embedding は、行が無ければ作り、本文の hash が違えば置き換え、同じなら
         そのまま残す。
 
@@ -585,7 +639,8 @@ class CaptureRepository:
             confidence: 分類の確信度。
             policy_version: route の policy の版。
             question_version: 分類の質問の版。
-            clarification_text: 聞き返し文。clarify でなければ None。
+            clarification_text: 聞き返し文。clarify でない、または聞き返しが上限に達したときは
+                None。None のときは、メッセージを足さない。
             scenario: 保存するシナリオの提案。無ければ None。
             embedding: 保存する embedding。作らなかったときは None。
 
@@ -664,8 +719,18 @@ class CaptureRepository:
                 existing.embedding_version = embedding.version
                 existing.updated_at = func.now()
 
-        if scenario is not None or embedding is not None:
-            await self._session.flush()
+        if clarification_text is not None:
+            position = await self._next_message_position(row.user_id, capture_id=row.id)
+            capture_message = CaptureMessageModel(
+                capture_id=row.id,
+                user_id=row.user_id,
+                position=position,
+                role=CAPTURE_MESSAGE_ROLE_ASSISTANT,
+                body=clarification_text,
+            )
+            self._session.add(capture_message)
+
+        await self._session.flush()
 
         return _to_capture(row)
 
@@ -909,6 +974,77 @@ class CaptureRepository:
             postings.setdefault(term, {})[capture_id] = term_count
         return postings
 
+    async def reply_to_clarification(
+        self, user_id: UUID, *, capture_id: UUID, body: str, outbox_id: UUID
+    ) -> Capture | None:
+        """聞き返しへの返信を保存し、Capture を次の世代の pending に戻して、再処理を予約する。
+
+        戻せるのは、completed で、route が clarify で、答えを待つ聞き返しがある Capture だけ。
+        この Capture にはシナリオが無いので、分類を null に戻しても、壊れるものが無い。条件は
+        UPDATE の where に置く。読んでから更新すると、2 回の送信が、どちらも条件を通るため。
+        1 回目が pending に戻したあとの 2 回目は、条件に当たらず None になる。
+
+        返信のメッセージは、記録の中の次の position(最大 + 1)に足す。UPDATE が行を
+        ロックするので、同じ記録への同時の返信は、ここで順番になる。outbox も、新しい世代で、
+        同じ transaction で足す。古い世代の job は、世代が合わず、何も変えない。
+
+        Args:
+            user_id: 所有者。
+            capture_id: Capture の id。
+            body: 返信の本文。長さの検証は、呼び出し側が済ませる。
+            outbox_id: 新しい outbox の id。
+
+        Returns:
+            戻した Capture。条件に当たらない、または所有者が違えば None。
+        """
+
+        stmt = (
+            update(CaptureModel)
+            .where(
+                CaptureModel.id == capture_id,
+                CaptureModel.user_id == user_id,
+                CaptureModel.status == CAPTURE_STATUS_COMPLETED,
+                CaptureModel.route == CAPTURE_ROUTE_CLARIFY,
+                CaptureModel.clarification_text.is_not(None),
+            )
+            .values(
+                status=CAPTURE_STATUS_PENDING,
+                processing_generation=CaptureModel.processing_generation + 1,
+                category=None,
+                route=None,
+                urgency=None,
+                urgency_score=None,
+                confidence=None,
+                policy_version=None,
+                question_version=None,
+                processed_at=None,
+                clarification_text=None,
+                updated_at=func.now(),
+            )
+        ).returning(CaptureModel)
+        capture = await self._session.scalar(stmt)
+        if capture is None:
+            return None
+
+        position = await self._next_message_position(capture.user_id, capture_id=capture.id)
+        capture_message = CaptureMessageModel(
+            capture_id=capture.id,
+            user_id=capture.user_id,
+            position=position,
+            role=CAPTURE_MESSAGE_ROLE_USER,
+            body=body,
+        )
+        outbox = _processing_outbox(
+            outbox_id=outbox_id,
+            user_id=capture.user_id,
+            capture_id=capture.id,
+            processing_generation=capture.processing_generation,
+        )
+        self._session.add(capture_message)
+        self._session.add(outbox)
+        await self._session.flush()
+        return _to_capture(capture)
+
     async def _get_raw_text(self, user_id: UUID, *, capture_id: UUID) -> str | None:
         """所有者の Capture の本文だけを読む。
 
@@ -929,6 +1065,30 @@ class CaptureRepository:
                 CaptureModel.id == capture_id, CaptureModel.user_id == user_id
             )
         )
+
+    async def _next_message_position(self, user_id: UUID, *, capture_id: UUID) -> int:
+        """記録に次に足すメッセージの position を返す。
+
+        いまの最大に 1 を足す。メッセージが無ければ 1。呼び出し側は、先に Capture の行を
+        UPDATE して、ロックしておく。ロックの前に読むと、同時の書き込みが、同じ position を
+        読み、主キーの一意制約で失敗するため。
+
+        Args:
+            user_id: 所有者。
+            capture_id: Capture の id。
+
+        Returns:
+            次の position。
+        """
+
+        return (
+            await self._session.execute(
+                select(func.coalesce(func.max(CaptureMessageModel.position), 0) + 1).where(
+                    CaptureMessageModel.capture_id == capture_id,
+                    CaptureMessageModel.user_id == user_id,
+                )
+            )
+        ).scalar_one()
 
 
 def _content_hash(text: str) -> str:
@@ -994,6 +1154,25 @@ def _to_capture(row: CaptureModel, scenario_row: CaptureScenarioModel | None = N
     )
 
 
+def _to_capture_message(row: CaptureMessageModel) -> CaptureMessage:
+    """ORM のメッセージの行を、ドメインの CaptureMessage に直す。
+
+    Args:
+        row: メッセージの行。
+
+    Returns:
+        api が thread に出す、メッセージの値。
+    """
+
+    return CaptureMessage(
+        capture_id=row.capture_id,
+        position=row.position,
+        role=row.role,
+        body=row.body,
+        created_at=row.created_at,
+    )
+
+
 def _to_embedding(row: CaptureEmbeddingModel | None = None) -> Embedding | None:
     """ORM の embedding の行を、ドメインの Embedding に直す。
 
@@ -1011,4 +1190,33 @@ def _to_embedding(row: CaptureEmbeddingModel | None = None) -> Embedding | None:
         model=row.embedding_model,
         dimensions=row.embedding_dimensions,
         version=row.embedding_version,
+    )
+
+
+def _processing_outbox(
+    *, outbox_id: UUID, user_id: UUID, capture_id: UUID, processing_generation: int
+) -> OutboxModel:
+    """Capture の処理を予約する outbox の行を作る。
+
+    記録を作るとき、再試行、止まった行の回復、聞き返しへの返信の 4 か所が、同じ種類の
+    予約を足す。種類の値(aggregate と event)を 1 か所にまとめ、どれかだけが違う値で
+    予約するのを防ぐ。session には足さない。呼び出し側が、ほかの行と一緒に add する。
+
+    Args:
+        outbox_id: 新しい outbox の id。
+        user_id: 所有者。
+        capture_id: 処理する Capture の id。
+        processing_generation: 処理の世代。job は、この世代で動く。
+
+    Returns:
+        session に足す前の outbox の行。
+    """
+
+    return OutboxModel(
+        id=outbox_id,
+        user_id=user_id,
+        aggregate_type=CAPTURE_AGGREGATE_TYPE,
+        aggregate_id=capture_id,
+        event_type=CAPTURE_PROCESSING_REQUESTED,
+        processing_generation=processing_generation,
     )

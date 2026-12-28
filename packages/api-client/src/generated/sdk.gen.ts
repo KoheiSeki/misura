@@ -14,6 +14,9 @@ import type {
   AcceptCaptureScenarioResponses,
   CreateCaptureData,
   CreateCaptureErrors,
+  CreateCaptureReplyData,
+  CreateCaptureReplyErrors,
+  CreateCaptureReplyResponses,
   CreateCaptureResponses,
   DeleteCaptureData,
   DeleteCaptureErrors,
@@ -33,6 +36,9 @@ import type {
   GetProtectedResourceData,
   GetProtectedResourceErrors,
   GetProtectedResourceResponses,
+  ListCaptureMessagesData,
+  ListCaptureMessagesErrors,
+  ListCaptureMessagesResponses,
   ListCapturesData,
   ListCapturesErrors,
   ListCapturesResponses,
@@ -241,6 +247,66 @@ export const updateCapture = <ThrowOnError extends boolean = false>(
   >({
     security: [{ scheme: "bearer", type: "http" }],
     url: "/api/v1/captures/{capture_id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List Capture Messages
+ *
+ * 記録に付いた、聞き返しと返信を、古い順に返す。
+ *
+ * 記録の詳細に、やり取りを出すために使う。聞き返しの無い記録は、空の一覧で 200。
+ * 自分の記録でない、または無ければ 404。
+ */
+export const listCaptureMessages = <ThrowOnError extends boolean = false>(
+  options: Options<ListCaptureMessagesData, ThrowOnError>,
+): RequestResult<
+  ListCaptureMessagesResponses,
+  ListCaptureMessagesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListCaptureMessagesResponses,
+    ListCaptureMessagesErrors,
+    ThrowOnError
+  >({
+    security: [{ scheme: "bearer", type: "http" }],
+    url: "/api/v1/captures/{capture_id}/messages",
+    ...options,
+  });
+
+/**
+ * Create Capture Reply
+ *
+ * 聞き返しへの返信を送り、記録を、もう一度処理に回す。
+ *
+ * 返信は、記録のやり取りに足される。記録の本文は変わらない。処理の世代が 1 つ進み、
+ * status は pending に戻り、clarificationText は null になる。処理が終わると、分類が
+ * 決まるか、次の聞き返しが clarificationText に入る。聞き返しは 3 回まで。成功は 202 で、
+ * Location に記録の URL を返す。
+ *
+ * body が空白だけ、または 500 文字を超えるときは 422。答えを待つ聞き返しが無い記録
+ * (処理中、聞き返しの無い完了、返信済みで再処理を待つ記録)は 409。自分の記録でない、
+ * または無ければ 404。
+ */
+export const createCaptureReply = <ThrowOnError extends boolean = false>(
+  options: Options<CreateCaptureReplyData, ThrowOnError>,
+): RequestResult<
+  CreateCaptureReplyResponses,
+  CreateCaptureReplyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateCaptureReplyResponses,
+    CreateCaptureReplyErrors,
+    ThrowOnError
+  >({
+    security: [{ scheme: "bearer", type: "http" }],
+    url: "/api/v1/captures/{capture_id}/replies",
     ...options,
     headers: {
       "Content-Type": "application/json",

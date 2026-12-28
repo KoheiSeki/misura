@@ -86,14 +86,14 @@ retry と同じ仕組みに乗せる。**条件付きの 1 回の UPDATE** で�
 | 層 | 変更 |
 | --- | --- |
 | DB | `app.capture_messages`(新しい表。RLS 付き)。既存の聞き返しを、1 件目のメッセージとして複写(migration) |
-| `models.py` / `types.py` | `CaptureMessageModel`、`CaptureMessage`(`capture_id`、`position`、`role`、`body`、`created_at`) |
+| `models.py` / `types.py` | `CaptureMessageModel`、`CaptureMessage`(`capture_id`、`position`、`role`、`body`、`created_at`)、`ReplyToCaptureCommand`(`user_id`、`capture_id`、`body`。`UpdateCaptureCommand` と同じ形) |
 | `constants.py` | `CAPTURE_MESSAGE_ROLE_ASSISTANT = "assistant"`、`CAPTURE_MESSAGE_ROLE_USER = "user"` |
 | `conversation.py`(新) | `MAX_CLARIFICATION_QUESTIONS = 3`、`MAX_REPLY_LENGTH = 500`、`ConversationTurn(role, body)`、`build_conversation_text(raw_text, turns)`、`can_ask_again(turns)` |
 | `repository.py` | `reply_to_clarification`、`list_messages`、`list_conversation`。`complete_capture_classification` が、聞き返しがあれば、メッセージも書く |
 | `analysis.py` | `CaptureProcessingInput.conversation`(既定は空)。`analyze` が、2-2 と 2-3 のとおり動く |
-| `service.py` | `reply_to_capture`、`list_capture_messages`。`claim_capture` が、会話を入力に入れる |
+| `service.py` | `reply_to_capture(command)`、`list_capture_messages(user_id, capture_id)`。`claim_capture` が、会話を入力に入れる |
 | `errors.py` | `CaptureReplyInvalidError`(422、`pointer = "/body"`)、`CaptureNotRepliableError`(409、`capture-not-repliable`) |
-| `schemas.py` / `router.py` | `CreateCaptureReplyRequest(body)`、`CaptureMessageResponse(position, role, body, createdAt)`。`POST /{id}/replies`(`createCaptureReply`、202、`AI_RETRY`)、`GET /{id}/messages`(`listCaptureMessages`、`DEFAULT`) |
+| `schemas.py` / `router.py` | `CreateCaptureReplyRequest(body)`、`CaptureMessageResponse(position, role, body, createdAt)`。`POST /{id}/replies`(`createCaptureReply`、202、`AI_RETRY`)、`GET /{id}/messages`(`listCaptureMessages`、`DEFAULT`)。router は、パスの id、JWT の利用者、body の本文から `ReplyToCaptureCommand` を作る。`CreateCaptureReplyRequest` を service に渡さない |
 | `contracts/` と client | `just openapi` |
 
 **DB の形**(参考。確かめた形は 9)
@@ -174,7 +174,7 @@ select id, user_id, 1, 'assistant', clarification_text, coalesce(processed_at, u
 3. **定数、型、モデル、`conversation.py`(あなた):** 3-1 の表のとおり。確かめ: `tests/test_capture_conversation.py`。
 4. **解析器(あなた):** `CaptureProcessingInput.conversation`(既定は `()`)。`analyze` が、会話を 1 つの文字列にして、分類と聞き返しに渡す。聞き返しは、`can_ask_again` が真のときだけ作る。確かめ: `tests/test_capture_reply_analysis.py`。
 5. **repository(あなた):** `reply_to_clarification`(2-1 の条件付き UPDATE と、メッセージと outbox の追加)、`list_messages`、`list_conversation`。`complete_capture_classification` が、聞き返しがあれば、メッセージも書く。確かめ: `tests/integration/test_capture_replies_repository.py`(要 DB)。
-6. **service(あなた):** `reply_to_capture`(本文の検証 → repository → 更新できなければ、存在を読み直して、404 か 409)、`list_capture_messages`(自分の記録でなければ 404)。`claim_capture` が、`list_conversation` を呼んで、入力に入れる。確かめ: `tests/test_capture_reply_service.py`。
+6. **service(あなた):** `reply_to_capture(command: ReplyToCaptureCommand)`(本文の検証 → repository → 更新できなければ、存在を読み直して、404 か 409)、`list_capture_messages`(自分の記録でなければ 404)。`claim_capture` が、`list_conversation` を呼んで、入力に入れる。確かめ: `tests/test_capture_reply_service.py`。
 7. **エラー、schema、router(あなた):** 3-1 の表のとおり。両方の経路に、429 の `responses` と、`RateLimited` を付ける。docstring は、API の利用者向け(`Args` なし)。確かめ: `tests/test_capture_reply_api.py`、`tests/test_rate_limit_routes.py`、`tests/test_rate_limit_errors.py`。
 8. **契約:** `just openapi`。差分は、2 つの操作と、2 つの型だけのはず。
 9. **ローカルで確かめる(あなたと私):** api と worker を起動して、聞き返しになる記録を作り、`curl` で、返信 → `pending` → 完了、メッセージの一覧。3 回聞かれたあと、4 回目は聞かれないこと。

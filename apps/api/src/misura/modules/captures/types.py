@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 
@@ -177,3 +178,37 @@ class TodayCapturesQuery:
 
     user_id: UUID
     limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureMessage:
+    """記録に付いた、聞き返しか返信の 1 件。api が、thread に出す値。
+
+    Attributes:
+        capture_id: 記録の ID。
+        position: 記録の中での順番。1 から始まる。
+        role: 話し手。`assistant`(聞き返し)か `user`(返信)。
+        body: 本文。
+        created_at: 作った時刻。
+    """
+
+    capture_id: UUID
+    position: int
+    role: Literal["assistant", "user"]
+    body: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyToCaptureCommand:
+    """聞き返しへの返信の入力。
+
+    Attributes:
+        user_id: 返信する利用者。
+        capture_id: 返信する Capture。
+        body: 返信の本文。検証の前の値。
+    """
+
+    user_id: UUID
+    capture_id: UUID
+    body: str

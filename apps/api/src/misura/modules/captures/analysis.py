@@ -13,6 +13,11 @@ from misura.ai.classification import (
 from misura.ai.embedding import Embedding, TextEmbedder
 from misura.core.timezone import utc_now
 from misura.modules.captures.constants import CAPTURE_ROUTE_CLARIFY
+from misura.modules.captures.conversation import (
+    ConversationTurn,
+    build_conversation_text,
+    can_ask_again,
+)
 from misura.modules.captures.policies import (
     ScenarioProposal,
     decide_capture_route,
@@ -33,11 +38,14 @@ class CaptureProcessingInput:
     Attributes:
         capture_id: 処理する Capture の id。
         user_id: Capture の所有者。
-        raw_text: 解析する本文。
+        raw_text: 記録の元の本文。返信を足しても変わらない。embedding と検索は、これを使う。
         processing_generation: job が想定する処理の世代。保存のときの、世代の確認に使う。
         timezone: 所有者のタイムゾーン。リマインダーのシナリオの日時の計算に使う。
         has_same_content_embedding: 同じ本文の embedding が保存済みか。True なら、
             embedding を作り直さない。
+        conversation: これまでの聞き返しと返信。古い順。最初の処理では空。
+            `raw_text` には含めない。解析器が、`build_conversation_text` で本文と合わせて、
+            AI に渡す。
     """
 
     capture_id: UUID
@@ -46,6 +54,7 @@ class CaptureProcessingInput:
     processing_generation: int
     timezone: str
     has_same_content_embedding: bool
+    conversation: tuple[ConversationTurn, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,15 +110,23 @@ class CaptureAnalyzer:
             embedder: 本文の embedding を作る部品。
             clock: 現在時刻を返す関数。リマインダーの日時の基準になる。試験で差し替える。
         """
+
         self._classifier = classifier
         self._generator = generator
         self._embedder = embedder
         self._clock = clock
 
     async def analyze(self, capture_input: CaptureProcessingInput) -> CaptureAnalysis:
-        """本文を分類し、route に応じて確認質問とシナリオを作り、embedding を作る。
+        """本文とやり取りを分類し、route に応じた確認質問、シナリオ、embedding を作る。
 
-        分類の結果は、保存する前に正規化する。確認質問は route が clarify のときだけ作る。
+        分類と確認質問は、本文に、聞き返しと返信を足した文字列(`build_conversation_text`)を
+        読む。やり取りが無いときは、本文のまま。シナリオと embedding は、元の本文だけから作る。
+        シナリオの題が、やり取りの見出しを含まないようにし、embedding と検索を、本文のままに
+        するため。
+
+        分類の結果は、保存する前に正規化する。確認質問は、route が clarify で、さらに
+        聞き返せるとき(`can_ask_again`。聞き返しは 3 回まで)だけ作る。3 回聞いても
+        clarify のときは、route を clarify のまま、確認質問を持たない結果にする。
         シナリオは route が shopping、reminder、expense のときだけ作り、タイムゾーンは
         期限の計算に使う。embedding は、本文が空白だけのときと、同じ本文のものが保存済み
         (`has_same_content_embedding`)のときは作らない。AI の呼び出しが失敗したときは、
@@ -125,8 +142,12 @@ class CaptureAnalyzer:
             ClarificationProviderError: 確認質問の生成に失敗したとき。
             ClassificationTimeoutError: 分類がタイムアウトしたとき。
         """
+
+        conversation_text = build_conversation_text(
+            capture_input.raw_text, capture_input.conversation
+        )
         classification = await self._classifier.classify_capture(
-            capture_input.raw_text,
+            conversation_text,
             question_version=CAPTURE_QUESTION_VERSION,
         )
         normalized_classification = normalize_classification(classification)
@@ -136,9 +157,9 @@ class CaptureAnalyzer:
             confidence=normalized_classification.confidence,
         )
         clarification_text: str | None = None
-        if route == CAPTURE_ROUTE_CLARIFY:
+        if route == CAPTURE_ROUTE_CLARIFY and can_ask_again(capture_input.conversation):
             generated = await self._generator.generate_clarification(
-                capture_input.raw_text,
+                conversation_text,
                 category=normalized_classification.category,
             )
             clarification_text = normalize_clarification_text(generated)
