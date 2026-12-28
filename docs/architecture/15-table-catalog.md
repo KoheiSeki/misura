@@ -22,6 +22,7 @@ ER だけでは check、unique、index、権限が追いづらいため、table 
 | `app.captures` | 生入力 1 件と、その処理状態、AI の判定結果 | `20260927090452_captures.sql` ほか |
 | `app.capture_scenarios` | 判定から作った「やること」の提案と、ユーザーの進捗 | `20261104141318_capture_scenarios.sql` ほか |
 | `app.capture_embeddings` | 検索用の embedding。本文から作り直せる派生データ | `20261107075656_capture_embeddings.sql` |
+| `app.capture_messages` | 記録に付いた、聞き返しと返信のやり取り | `20261228045220_capture_messages.sql` |
 | `app.outbox_events` | Worker への処理依頼の配送待ち | `20261026000500_capture_outbox.sql` |
 
 
@@ -34,7 +35,7 @@ ER だけでは check、unique、index、権限が追いづらいため、table 
 | | `app.captures` | `app.capture_scenarios` |
 | --- | --- | --- |
 | 持つもの | ユーザーが書いた 1 文と、システムがそれをどう理解したか | その文から作った「やること」の中身と、ユーザーがそれをどう扱ったか |
-| 性質 | 事実と判定。完了後は変わらない | ユーザーの操作で変わる状態 |
+| 性質 | 事実と判定。完了後は変わらない。例外は、聞き返しへの返信で、分類を null に戻して、もう一度処理するとき([48](./48-guide-capture-replies.md)) | ユーザーの操作で変わる状態 |
 | 存在 | 入力 1 件につき必ず 1 行 | route が `shopping`、`reminder`、`expense` で completed のときだけ 1 行 |
 | 主キー | `id` | `capture_id`(`captures.id` を参照する 1 対 0..1) |
 | 書く者 | API(作成、本文の更新、削除、retry)と Worker(処理の完了) | Worker(完了と同じ transaction で `proposed` を作る)と API(確認、完了) |
@@ -94,7 +95,7 @@ Auth ユーザー作成時に trigger `on_auth_user_created` が 1 行挿入す�
 | `status` | `text` | NO | `'pending'` | `pending` / `processing` / `completed` / `failed` |
 | `idempotency_key` | `text` | NO | — | 作成冪等キー。8〜128 文字。API に出さない |
 | `request_hash` | `text` | NO | — | 作成 payload の SHA-256 hex（64 桁）。API に出さない |
-| `processing_generation` | `integer` | NO | `1` | 処理の世代。retry のたびに 1 増える。job の引数と照合する |
+| `processing_generation` | `integer` | NO | `1` | 処理の世代。retry、止まった行の回復、聞き返しへの返信のたびに 1 増える。job の引数と照合する |
 | `category` | `text` | YES | — | `shopping` / `reminder` / `expense` / `note` / `chat` |
 | `route` | `text` | YES | — | category、または確信度が足りないときの `clarify` |
 | `urgency` | `text` | YES | — | `low` / `normal` / `high`。現状の policy は `normal` 固定 |
@@ -103,7 +104,7 @@ Auth ユーザー作成時に trigger `on_auth_user_created` が 1 行挿入す�
 | `policy_version` | `text` | YES | — | route の policy の版 |
 | `question_version` | `text` | YES | — | 分類の質問の版 |
 | `processed_at` | `timestamptz` | YES | — | 分類を保存した時刻 |
-| `clarification_text` | `text` | YES | — | 聞き返し文。`route = clarify` のときだけ。1〜500 文字 |
+| `clarification_text` | `text` | YES | — | 答えを待つ、最新の聞き返し文。`route = clarify` のときだけ。1〜500 文字。返信を受けると null に戻る。聞き返しが 3 回に達したあとも null。やり取りの履歴は `app.capture_messages` |
 | `created_at` | `timestamptz` | NO | `now()` | 作成時刻 |
 | `updated_at` | `timestamptz` | NO | `now()` | 更新時刻 |
 
@@ -180,6 +181,28 @@ completed の Capture から作った「やること」の提案と、そのユ�
 - `ck_capture_embeddings__content_text`、`ck_capture_embeddings__hash`、`ck_capture_embeddings__embedding_model`、`ck_capture_embeddings__embedding_dimensions`、`ck_capture_embeddings__embedding_version`
 - index: `ix_capture_embeddings__user_id`（`user_id`）。HNSW は付けない
 - 権限: `anon` / `authenticated` は不可。`hibi_runtime` は SELECT/INSERT/UPDATE/DELETE
+
+## `app.capture_messages`
+
+記録に付いた、聞き返し(assistant)と返信(user)の 1 件ずつ。Worker が聞き返しを、API が返信を書く。詳細の thread と、次の解析が読むやり取りの履歴。[48](./48-guide-capture-replies.md) の設計に従う。
+
+| 列 | 型 | NULL | 既定 | 説明 |
+| --- | --- | --- | --- | --- |
+| `capture_id` | `uuid` | NO | — | PK の 1 つ目。`app.captures(id)` への FK |
+| `user_id` | `uuid` | NO | — | 所有者。`app.profiles(user_id)` への FK。RLS の判定に使う |
+| `position` | `integer` | NO | — | PK の 2 つ目。記録の中の順番。1 から。次の値は、最大 + 1 |
+| `role` | `text` | NO | — | `assistant`(聞き返し) / `user`(返信) |
+| `body` | `text` | NO | — | 本文。1〜500 文字 |
+| `created_at` | `timestamptz` | NO | `now()` | 作成時刻。並びには使わない(同じ transaction の行は同じ時刻になる) |
+
+制約・付属物:
+
+- PK: `capture_id`, `position`(同じ位置への二重の追加を防ぐ。一覧の並びと、`where capture_id = ...` にも効く)
+- FK: `capture_id → app.captures(id)` `ON DELETE CASCADE`、`user_id → app.profiles(user_id)` `ON DELETE CASCADE`
+- `ck_capture_messages__role`、`ck_capture_messages__body`(1〜500 文字)、`ck_capture_messages__position`(1 以上)
+- 権限: `public` / `anon` / `authenticated` は不可。`misura_runtime` と `misura_worker` は SELECT/INSERT(更新と削除はしない。削除は記録の削除の連鎖だけ)
+- RLS: 有効。policy `capture_messages_owner`(`misura_runtime` に、`user_id = (select auth.uid())` の行だけ。[43](./43-guide-row-level-security.md))
+- 導入のとき、答えを待つ既存の聞き返し(`captures.clarification_text`)を、position 1 の assistant として複写した
 
 ## `app.outbox_events`
 

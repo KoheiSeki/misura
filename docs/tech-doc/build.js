@@ -8,7 +8,7 @@ const THEME = { name: "Misura Tech", headFontFace: "Arial", bodyFontFace: "Arial
   accent3: "E08A1E", accent4: "5B6B82", accent5: "9FB3C8", accent6: "B23A48", hlink: "0E7C86", folHlink: "5B6B82" } };
 const NAVY = "17233A", TEAL = "0E7C86", SLATE = "5B6B82", LIGHT = "EEF2F6", LINE = "9FB3C8", RED = "B23A48", ORANGE = "E08A1E";
 const DOC = "Misura 技術資料";
-const DATE = process.env.DOC_DATE || "2026-12-22";
+const DATE = process.env.DOC_DATE || "2026-12-28";
 
 const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE"; // 13.33 x 7.5
@@ -33,12 +33,12 @@ function body(section, title, lead) {
   if (lead) txt(lead, { x: 0.5, y: 1.12, w: 12.33, h: 0.35, fontSize: 13, color: SLATE, valign: "middle" });
   return cur;
 }
-function card(x, y, w, h, head, lines, color) {
+function card(x, y, w, h, head, lines, color, fs = 12) {
   box(SH.rect, { x, y, w, h, fill: { color: LIGHT }, line: { color: LINE, width: 0.75 } });
   box(SH.rect, { x, y, w: 0.08, h, fill: { color }, line: { color, width: 0 } });
   txt(head, { x: x + 0.25, y: y + 0.12, w: w - 0.4, h: 0.35, fontSize: 14, bold: true, color, valign: "middle" });
   txt(lines.map((l, i) => ({ text: l, options: { bullet: { indent: 14 }, breakLine: i < lines.length - 1, paraSpaceAfter: 5 } })),
-    { x: x + 0.25, y: y + 0.55, w: w - 0.45, h: h - 0.65, fontSize: 12, color: NAVY, valign: "top" });
+    { x: x + 0.25, y: y + 0.55, w: w - 0.45, h: h - 0.65, fontSize: fs, color: NAVY, valign: "top" });
 }
 const H = (t) => ({ text: t, options: { bold: true, color: "FFFFFF", fill: { color: NAVY }, fontSize: 12, valign: "middle" } });
 const L = (t) => ({ text: t, options: { bold: true, color: NAVY, fill: { color: LIGHT }, fontSize: 11, valign: "middle" } });
@@ -110,6 +110,10 @@ const entries = [];
 const add = (part, agenda, sub, fn) => entries.push({ part, agenda, sub, fn });
 const P1 = "第 1 部: DB 接続(Supabase のプーラー)";
 const P2 = "第 2 部: 非同期処理(job のトランザクション)";
+const P0 = "全体像";
+const P3 = "第 3 部: rate limit(Redis)";
+const P4 = "第 4 部: 聞き返しへの返信(設計)";
+const P5 = "第 5 部: RLS(行レベルセキュリティ)";
 
 // 1 表紙(登録しない。最初に作る)
 const cover = () => {
@@ -132,23 +136,68 @@ const agenda = () => {
     p.items.push({ n: p.items.length + 1, title: e.agenda, sub: e.sub, page: i + 3 });
   });
   const total = parts.reduce((a, p) => a + p.items.length, 0);
-  const pitch = Math.min(0.5, (6.85 - 1.3 - parts.length * 0.6) / total); // 項目が増えたら、間隔を詰める
-  let y = 1.3;
-  parts.forEach((p) => {
-    txt(p.name, { x: 0.5, y, w: 12.33, h: 0.35, fontSize: 14, bold: true, color: TEAL, valign: "middle" });
-    box(SH.line, { x: 0.5, y: y + 0.37, w: 12.33, h: 0, line: { color: LINE, width: 0.75 } });
-    y += 0.45;
+  const pitch = Math.min(0.5, (6.85 - 1.25 - parts.length * 0.4 - (parts.length - 1) * 0.12) / total); // 項目が増えたら、間隔と文字を詰める
+  const dense = pitch < 0.4, d = Math.min(0.38, pitch - 0.04);
+  let y = 1.25;
+  parts.forEach((p, pi) => {
+    if (pi > 0) y += 0.12;
+    txt(p.name, { x: 0.5, y, w: 12.33, h: 0.3, fontSize: dense ? 12.5 : 14, bold: true, color: TEAL, valign: "middle" });
+    box(SH.line, { x: 0.5, y: y + 0.32, w: 12.33, h: 0, line: { color: LINE, width: 0.75 } });
+    y += 0.38;
     p.items.forEach((it) => {
-      box(SH.ellipse, { x: 0.6, y: y + 0.04, w: 0.38, h: 0.38, fill: { color: NAVY }, line: { color: NAVY, width: 0 } });
-      txt(String(it.n), { x: 0.6, y: y + 0.04, w: 0.38, h: 0.38, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
-      txt(it.title, { x: 1.2, y, w: 5.6, h: 0.46, fontSize: 14, bold: true, color: NAVY, valign: "middle" });
-      txt(it.sub, { x: 6.9, y, w: 5.2, h: 0.46, fontSize: 11.5, color: SLATE, valign: "middle" });
-      txt("p." + it.page, { x: 12.1, y, w: 0.73, h: 0.46, fontSize: 11.5, color: SLATE, align: "right", valign: "middle" });
+      box(SH.ellipse, { x: 0.6, y: y + (pitch - d) / 2, w: d, h: d, fill: { color: NAVY }, line: { color: NAVY, width: 0 } });
+      txt(String(it.n), { x: 0.6, y: y + (pitch - d) / 2, w: d, h: d, fontSize: dense ? 9 : 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+      txt(it.title, { x: 1.2, y, w: 4.6, h: pitch, fontSize: dense ? 12 : 14, bold: true, color: NAVY, valign: "middle" });
+      txt(it.sub, { x: 5.9, y, w: 6.1, h: pitch, fontSize: dense ? 10 : 11.5, color: SLATE, valign: "middle" });
+      txt("p." + it.page, { x: 12.1, y, w: 0.73, h: pitch, fontSize: dense ? 10 : 11.5, color: SLATE, align: "right", valign: "middle" });
       y += pitch;
     });
-    y += 0.15;
+    y += 0.02;
   });
 };
+
+// 0 全体アーキテクチャ: 3 つの実行単位と、データ、外部サービス
+add(P0, "0. 全体アーキテクチャ", "3 つの実行単位と、データ、AI の繋がり", () => {
+  body("0. 全体像", "全体アーキテクチャ: web、api、worker の 3 つで動く", "モジュラーモノリス。api と worker は、同じ Python パッケージを、別のコマンドで起動する。いまは、すべてローカルで動かしている");
+  const node = (x, y, w, h, color, head, lines) => {
+    box(SH.rect, { x, y, w, h, fill: { color: "FFFFFF" }, line: { color, width: 1.5 } });
+    box(SH.rect, { x, y, w, h: 0.38, fill: { color }, line: { color, width: 0 } });
+    txt(head, { x: x + 0.12, y, w: w - 0.24, h: 0.38, fontSize: 12.5, bold: true, color: "FFFFFF", valign: "middle" });
+    txt(lines.map((l, i) => ({ text: l, options: { bullet: { indent: 12 }, breakLine: i < lines.length - 1, paraSpaceAfter: 3 } })),
+      { x: x + 0.12, y: y + 0.46, w: w - 0.24, h: h - 0.52, fontSize: 11, color: NAVY, valign: "top" });
+  };
+  const lbl = (t, x, y, w, color = SLATE) => txt(t, { x, y, w, h: 0.4, fontSize: 9.5, bold: true, color, align: "center", valign: "bottom" });
+  // 左: ブラウザと、横断の仕組み
+  node(0.5, 1.6, 2.4, 0.9, SLATE, "ブラウザ", ["Supabase Auth でログイン"]);
+  card(0.5, 2.9, 2.4, 3.75, "横断の仕組み", [
+    "構造化 JSON ログ。requestId と traceId を付け、outbox で job に渡す",
+    "RLS で、利用者ごとの行だけを見せる",
+    "rate limit で、利用者ごとの回数を抑える",
+    "outbox で、DB の保存と job を繋ぐ",
+  ], TEAL, 10.5);
+  arrow(2.9, 2.05, 3.4, 2.05);
+  // 中: 実行単位
+  node(3.4, 1.6, 4.3, 1.25, NAVY, "web(Next.js 16。Vercel 予定)", ["App Router、Server Actions", "生成した client で api を呼ぶ", "処理中は 3 秒ごとに polling"]);
+  node(3.4, 3.2, 4.3, 1.85, TEAL, "api(FastAPI。Render 予定)", ["JWT 検証 → rate limit → サービス", "RLS が効くロールで DB に接続", "記録と outbox を同じ tx で保存", "重い処理は、worker に任せる"]);
+  node(3.4, 5.35, 4.3, 1.3, ORANGE, "worker(arq。Render 予定)", ["relay(5 秒毎): outbox → arq", "記録の処理、digest、回復", "RLS を迂回するロールで DB に接続"]);
+  arrow(5.55, 2.85, 5.55, 3.2);
+  lbl("HTTPS + Bearer(JWT)", 5.65, 2.8, 2.0);
+  // 右: データと外部サービス
+  box(SH.rect, { x: 8.7, y: 1.6, w: 4.13, h: 5.05, fill: { color: LIGHT }, line: { color: LINE, width: 0.75, dashType: "dash" } });
+  txt("データと外部サービス", { x: 8.85, y: 1.65, w: 3.8, h: 0.3, fontSize: 11.5, bold: true, color: SLATE, valign: "middle" });
+  [["Supabase PostgreSQL + pgvector", ["業務データ、outbox", "session mode のプーラー経由"], NAVY],
+   ["Supabase Auth", ["ログインと JWT", "api は JWKS で検証"], NAVY],
+   ["Redis", ["arq のキュー", "rate limit のカウンター"], SLATE],
+   ["AI", ["Jev: 分類", "OpenAI: 聞き返し、要約、埋め込み"], RED]].forEach((n, i) => {
+    node(8.85, 2.0 + i * 1.15, 3.83, 1.03, n[2], n[0], n[1]);
+  });
+  arrow(7.7, 2.2, 8.7, 2.2);
+  lbl("ログイン", 7.72, 1.82, 0.96);
+  arrow(7.7, 4.1, 8.7, 4.1);
+  lbl("SQL、rate limit", 7.72, 3.62, 0.96);
+  arrow(7.7, 6.0, 8.7, 6.0);
+  lbl("SQL、arq、AI", 7.72, 5.55, 0.96);
+});
 
 // 3 仕組み: 接続の階層と、4 つの「セッション」
 add(P1, "1. 接続の仕組み", "リクエストから Postgres までの階層と、4 つの「セッション」", () => {
@@ -277,7 +326,7 @@ add(P2, "4. Capture の処理フロー", "claim、AI の解析、complete の 3 
 });
 
 // 7 AI の解析: CaptureAnalyzer の構成
-add(P2, "5. AI の解析", "CaptureAnalyzer の構成。外部 API の 3 つの呼び出しと、ルールの判断", () => {
+add(P2, "5. AI の解析", "CaptureAnalyzer。外部 API の呼び出しと、ルールの判断", () => {
   body("5. AI の解析", "AI の解析(CaptureAnalyzer): 外部 API の呼び出しと、ルールの判断", "入力は、claim が読んだ値だけ。解析の間は、DB に触れない");
   const EXT = ORANGE, RULE = TEAL;
   // 入力
@@ -331,7 +380,7 @@ add(P2, "5. AI の解析", "CaptureAnalyzer の構成。外部 API の 3 つの�
 });
 
 // 8 digest の処理フロー: capture と同じ考え方で、状態を足さない形
-add(P2, "6. digest の処理フロー", "prepare、compose、complete の 3 段。状態は足さず、LLM を接続の外へ", () => {
+add(P2, "6. digest の処理フロー", "prepare、compose、complete の 3 段。状態は足さない", () => {
   body("6. 処理フロー", "digest の処理フロー: LLM を待つ間は、DB を持たない", "capture と同じく、DB を使う区間(tx)を 2 つに分け、LLM の呼び出しを外に出す。ただし、processing の状態は足さない");
   const cols = [
     ["1", "tx1: prepare", "行を読み、pending でなければ終了。daily は内容まで作る。weekly は集計と完了の題を読む。行は変えず、commit", "DB", TEAL, "pending", SLATE],
@@ -371,7 +420,7 @@ add(P2, "6. digest の処理フロー", "prepare、compose、complete の 3 段�
 });
 
 // 9 digest での AI の使い方: weekly の要約だけが LLM
-add(P2, "7. digest での AI の使い方", "LLM を使うのは weekly の要約だけ。送るもの、呼ばないとき、失敗したときの扱い", () => {
+add(P2, "7. digest での AI の使い方", "LLM は weekly の要約だけ。送るものと、失敗の扱い", () => {
   body("7. AI の使い方", "digest での AI の使い方: LLM を使うのは、weekly の要約 1 回だけ", "daily は、ルールだけで作る。weekly も、集計はルールで、文章の要約だけを LLM に頼む");
   const EXT = ORANGE, RULE = TEAL, cw = 2.85, gap = (12.33 - 4 * cw) / 3, y0 = 1.65, h = 2.0;
   const px = (i) => 0.5 + i * (cw + gap);
@@ -397,6 +446,202 @@ add(P2, "7. digest での AI の使い方", "LLM を使うのは weekly の要�
     "応答が JSON として読めない: 再試行せず、定型文で ready",
     "要約の呼び出しは、1 試行に 1 回(呼び出しの中では再試行しない)",
   ], RED);
+});
+
+// 10 rate limit のアーキテクチャ: 認証のあとで数え、Redis に記録し、超えたら 429
+add(P3, "8. rate limit のアーキテクチャ", "認証のあとで数える流れ、4 つの規則、Redis が使えないときの扱い", () => {
+  body("8. rate limit", "利用者ごとの回数の上限: 認証のあとで数え、Redis に記録する", "13 の経路に、規則を 1 つずつ付ける。上限を超えたら 429 と Retry-After。Redis が使えないときは、通す(fail-open)");
+  const cols = [
+    ["1", "リクエスト", "web から api へ。Authorization に JWT を付けて送る", "api", NAVY],
+    ["2", "認証", "get_principal が JWT を検証して、利用者を決める。失敗は 401(数えない)", "api", NAVY],
+    ["3", "RateLimited(規則)", "経路ごとに 1 つ。利用者と規則の組で、limiter.check を呼ぶ", "api", TEAL],
+    ["4", "Redis", "窓ごとに直近の件数を読み(test)、すべて通れば、すべてに記録(hit)", "Redis", SLATE],
+    ["5", "結果", "通れば本体へ。超えたら 429 と Retry-After。本文の検証(422)より前", "api", ORANGE],
+  ];
+  const w = 2.2, gap = 0.3325, y0 = 1.75;
+  cols.forEach((c, i) => {
+    const x = 0.5 + i * (w + gap);
+    box(SH.roundRect, { x, y: y0, w, h: 0.5, fill: { color: c[4] }, line: { color: c[4], width: 0 }, rectRadius: 0.08 });
+    txt(c[1], { x: x + 0.1, y: y0, w: w - 0.2, h: 0.5, fontSize: 13, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    box(SH.ellipse, { x: x - 0.1, y: y0 - 0.13, w: 0.32, h: 0.32, fill: { color: ORANGE }, line: { color: "FFFFFF", width: 1.5 } });
+    txt(c[0], { x: x - 0.1, y: y0 - 0.13, w: 0.32, h: 0.32, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    txt(c[2], { x, y: y0 + 0.58, w, h: 0.85, fontSize: 11, color: NAVY, align: "center", valign: "top" });
+    txt([B("使うもの: ", { color: SLATE }), { text: c[3], options: { color: SLATE } }], { x, y: y0 + 1.42, w, h: 0.25, fontSize: 10.5, align: "center" });
+    if (i < cols.length - 1) box(SH.line, { x: x + w + 0.03, y: y0 + 0.25, w: gap - 0.06, h: 0, line: { color: SLATE, width: 1.75, endArrowType: "triangle" } });
+  });
+  txt("規則は、コードの定数(同じ値を全員に)。利用者ごとの上限の表は、まだ持たない", { x: 0.5, y: 3.5, w: 12.33, h: 0.3, fontSize: 11.5, bold: true, color: ORANGE });
+  table([
+    [H("規則"), H("毎分"), H("毎時"), H("付ける経路")],
+    [L("capture_create"), T("10"), T("200"), T("createCapture")],
+    [L("ai_retry"), T("5"), T("60"), T("retryCapture、retryDigestReport")],
+    [L("search"), T("30"), T("600"), T("searchCaptures(api が埋め込みを同期で呼ぶ)")],
+    [L("default"), T("120"), T("なし"), T("残りの 9 経路")],
+  ], { x: 0.5, y: 3.95, w: 6.9, colW: [1.6, 0.7, 0.7, 3.9], rowH: 0.3 });
+  box(SH.rect, { x: 0.5, y: 5.9, w: 6.9, h: 0.95, fill: { color: "FFFFFF" }, line: { color: TEAL, width: 1.5 } });
+  txt([B("1 日の最大 = min(毎分 x 1,440、毎時 x 24)", { color: TEAL, breakLine: true }),
+    { text: "capture_create は、毎時 200 x 24 = 4,800 件。AI の費用の外側の歯止めは、OpenAI の hard limit と、Jev の月の上限(5 ドル)", options: { color: NAVY } }],
+    { x: 0.7, y: 5.9, w: 6.5, h: 0.95, fontSize: 11.5, valign: "middle" });
+  card(7.7, 3.95, 5.13, 1.55, "1 回の check", [
+    "すべての窓を、数えずに調べる。通ったときだけ、すべてに記録",
+    "複数の窓が拒否したら、いちばん長い待ち秒数を返す",
+  ], TEAL);
+  card(7.7, 5.6, 5.13, 1.25, "Redis が使えないとき", [
+    "失敗と、0.3 秒を超える遅れは、要求を通す。rate_limit_unavailable を記録",
+  ], RED);
+});
+
+// 11 Redis と limits の技術: moving window、Redis の中の形、timeout、依存の選択
+add(P3, "9. Redis と limits の技術", "moving window、Redis の中の形、止まったときの待ち", () => {
+  body("9. Redis の技術", "Redis と limits: moving window、キー、timeout", "数えるのは Python の limits。Redis は、時刻の記録を置く場所。数字は、ローカルの Redis 7.4 で測った");
+  // 左: 窓の境目
+  const x0 = 0.5, y0 = 1.65, W = 6.0, Hh = 2.95;
+  box(SH.rect, { x: x0, y: y0, w: W, h: Hh, fill: { color: LIGHT }, line: { color: LINE, width: 0.75 } });
+  txt("固定の窓だと、境目で、倍の回数が通る", { x: x0 + 0.15, y: y0 + 0.08, w: W - 0.3, h: 0.3, fontSize: 12.5, bold: true, color: NAVY });
+  const by = y0 + 1.75, mid = x0 + W / 2;
+  box(SH.line, { x: x0 + 0.3, y: by, w: W - 0.6, h: 0, line: { color: SLATE, width: 1.5 } });
+  box(SH.line, { x: mid, y: y0 + 1.15, w: 0, h: 0.95, line: { color: RED, width: 1.5, dashType: "dash" } });
+  txt("窓の境目", { x: mid - 0.7, y: y0 + 2.12, w: 1.4, h: 0.25, fontSize: 10.5, color: RED, align: "center" });
+  for (let i = 0; i < 10; i++) {
+    box(SH.rect, { x: mid - 0.12 - 0.17 * (i + 1) + 0.17, y: by - 0.32, w: 0.12, h: 0.28, fill: { color: ORANGE }, line: { color: ORANGE, width: 0 } });
+    box(SH.rect, { x: mid + 0.12 + 0.17 * i, y: by - 0.32, w: 0.12, h: 0.28, fill: { color: ORANGE }, line: { color: ORANGE, width: 0 } });
+  }
+  txt("直前の 10 回", { x: mid - 2.2, y: y0 + 1.83, w: 2.0, h: 0.25, fontSize: 10.5, color: SLATE, align: "right" });
+  txt("直後の 10 回", { x: mid + 0.2, y: y0 + 1.83, w: 2.0, h: 0.25, fontSize: 10.5, color: SLATE });
+  txt("2 秒で、20 回が通る(上限は 10 回/分)", { x: x0 + 0.15, y: y0 + 0.6, w: W - 0.3, h: 0.3, fontSize: 11.5, bold: true, color: RED, align: "center" });
+  txt([B("moving window: ", { color: TEAL }), { text: "リクエストごとの時刻を記録し、直近 60 秒の件数で数える。境目が無いので、通るのは 10 回。代わりに、1 回ごとに 1 件を Redis に置く", options: { color: NAVY } }],
+    { x: x0 + 0.15, y: y0 + 2.4, w: W - 0.3, h: 0.55, fontSize: 11, valign: "top" });
+  // 右: Redis の中の形
+  table([
+    [H("Redis の中(実測)"), H("値")],
+    [L("キー"), T("misura:ratelimit:LIMITER/capture_create/<利用者>/10/1/minute", { fontSize: 10 })],
+    [L("型と期限"), T("list(1 回の要求 = 1 要素。中身は時刻)。有効期限は、窓の長さ(毎分なら 60 秒)")],
+  ], { x: 6.83, y: 1.65, w: 6.0, colW: [1.5, 4.5], rowH: 0.3 });
+  table([
+    [H("止まったときの待ち(実測)"), H("結果")],
+    [L("timeout なし。応答しない Redis"), T("60 秒でも終わらない", BAD)],
+    [L("接続と読み取りの timeout 0.3 秒(coredis)"), T("1.74 秒(内部で再試行する)", BAD)],
+    [L("asyncio.timeout(0.3)で包む"), T("0.41 秒", GOOD)],
+    [L("通常の 1 回の check(窓 1 つ / 2 つ)"), T("中央値 0.58 ms / 1.09 ms", GOOD)],
+  ], { x: 6.83, y: 3.0, w: 6.0, colW: [3.9, 2.1], rowH: 0.3 });
+  const cw = (12.33 - 0.6) / 3, cy = 5.0, ch = 1.85;
+  card(0.5, cy, cw, ch, "redis-py を使う", [
+    "limits[redis]。arq と同じクライアントで、coredis は入らない",
+    "同期版と非同期版は別のクラス。limits.aio を使う",
+  ], TEAL);
+  card(0.5 + cw + 0.3, cy, cw, ch, "arq と同じ Redis を共有", [
+    "キーは misura:ratelimit で始め、arq と混ぜない",
+    "短い窓なので、空になっても数分で戻る。本番の往復は未確認",
+  ], SLATE);
+  card(0.5 + 2 * (cw + 0.3), cy, cw, ch, "止まっても、止めない", [
+    "失敗と 0.3 秒の遅れは、通して記録(URL は記録しない)",
+    "上限が効かない間は、OpenAI と Jev の月の上限が持つ",
+  ], RED);
+});
+
+// 12 聞き返しのアーキテクチャ(設計): 返信を保存し、世代を進めて、もう一度分類する
+add(P4, "10. 聞き返しのアーキテクチャ", "返信の保存、世代つきの再処理、3 回までの聞き返し", () => {
+  body("10. 聞き返し", "聞き返しのアーキテクチャ: 返信を保存し、もう一度分類する", "設計(2026-12-28)。実装はこれから(api の PR、web の PR の順)。retry と同じ、世代つきの再処理に乗せる");
+  const cols = [
+    ["1", "詳細(web)", "聞き返しの下の欄に、返信を書く。空白だけは送らない", "web", NAVY],
+    ["2", "api: 返信", "1 回の transaction で、状態を戻し、メッセージと outbox を足す。202", "DB", TEAL],
+    ["3", "worker: claim", "relay が job に渡す。claim が、本文と、これまでの会話を読む", "DB、Redis", SLATE],
+    ["4", "解析", "本文と会話で、もう一度分類。足りなければ、次の聞き返し(最大 3 回)", "AI", ORANGE],
+    ["5", "complete", "分類と、新しい聞き返し(メッセージ)を保存。thread に出る", "DB", TEAL],
+  ];
+  const w = 2.2, gap = 0.3325, y0 = 1.75;
+  cols.forEach((c, i) => {
+    const x = 0.5 + i * (w + gap);
+    box(SH.roundRect, { x, y: y0, w, h: 0.5, fill: { color: c[4] }, line: { color: c[4], width: 0 }, rectRadius: 0.08 });
+    txt(c[1], { x: x + 0.1, y: y0, w: w - 0.2, h: 0.5, fontSize: 13, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    box(SH.ellipse, { x: x - 0.1, y: y0 - 0.13, w: 0.32, h: 0.32, fill: { color: ORANGE }, line: { color: "FFFFFF", width: 1.5 } });
+    txt(c[0], { x: x - 0.1, y: y0 - 0.13, w: 0.32, h: 0.32, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    txt(c[2], { x, y: y0 + 0.58, w, h: 0.95, fontSize: 11, color: NAVY, align: "center", valign: "top" });
+    txt([B("使うもの: ", { color: SLATE }), { text: c[3], options: { color: SLATE } }], { x, y: y0 + 1.5, w, h: 0.25, fontSize: 10.5, align: "center" });
+    if (i < cols.length - 1) box(SH.line, { x: x + w + 0.03, y: y0 + 0.25, w: gap - 0.06, h: 0, line: { color: SLATE, width: 1.75, endArrowType: "triangle" } });
+  });
+  // 状態の動き
+  txt("記録の状態の動き", { x: 0.5, y: 3.65, w: 3, h: 0.3, fontSize: 11.5, bold: true, color: TEAL });
+  const st = [["completed", "route = clarify", TEAL], ["pending", "世代 + 1", SLATE], ["processing", "claim", ORANGE], ["completed", "次の聞き返し か route 確定", TEAL]];
+  const sw = 2.75, sg = (12.33 - 4 * sw) / 3;
+  st.forEach((a, i) => {
+    const x = 0.5 + i * (sw + sg);
+    box(SH.roundRect, { x, y: 4.0, w: sw, h: 0.6, fill: { color: a[2] }, line: { color: a[2], width: 0 }, rectRadius: 0.1 });
+    txt([B(a[0], { breakLine: true, fontSize: 12 }), { text: a[1], options: { fontSize: 10.5 } }], { x, y: 4.0, w: sw, h: 0.6, color: "FFFFFF", align: "center", valign: "middle" });
+    if (i < st.length - 1) box(SH.line, { x: x + sw + 0.03, y: 4.3, w: sg - 0.06, h: 0, line: { color: SLATE, width: 1.75, endArrowType: "triangle" } });
+  });
+  // 下: 表と、守っていること
+  table([
+    [H("位置"), H("話し手"), H("本文")],
+    [L("1"), T("assistant"), T("牛乳を、買い物のリストに入れますか。")],
+    [L("2"), T("user"), T("買い物のリストに入れて")],
+    [L("3"), T("assistant"), T("どの店で買いますか。")],
+  ], { x: 0.5, y: 5.2, w: 5.6, colW: [0.8, 1.3, 3.5], rowH: 0.3 });
+  txt("capture_messages(主キーは capture_id と position。RLS 付き)", { x: 0.5, y: 4.85, w: 5.6, h: 0.3, fontSize: 11.5, bold: true, color: TEAL, valign: "middle" });
+  card(6.4, 4.85, 3.0, 2.0, "返信を受ける条件", [
+    "完了済みで、route が clarify で、聞き返しが残っている記録だけ",
+    "それ以外と、同時の 2 回目は 409",
+  ], RED, 11);
+  card(9.6, 4.85, 3.23, 2.0, "守っていること", [
+    "聞き返しは 3 回まで。返信は 500 文字まで",
+    "本文は変えず、embedding は作り直さない",
+    "返信の API は、毎分 5 回(AI_RETRY)",
+  ], TEAL, 11);
+});
+
+// 11 RLS のアーキテクチャ: api は利用者を DB に伝え、policy が行を絞る。worker は迂回する
+add(P5, "11. RLS のアーキテクチャ", "利用者を tx の先頭で DB に伝え、policy で行を絞る。worker だけが迂回する", () => {
+  body("11. RLS", "RLS のアーキテクチャ: 利用者の行だけを、DB が見せる", "アプリの条件が消えても、他人の行を返さないための 2 つ目の防御。すべての表を、最初から RLS 付きで作る(docs 43)");
+  const lane = (y, color, name, role) => {
+    box(SH.rect, { x: 0.5, y, w: 12.33, h: 0.4, fill: { color }, line: { color, width: 0 } });
+    txt(name, { x: 0.65, y, w: 4, h: 0.4, fontSize: 13, bold: true, color: "FFFFFF", valign: "middle" });
+    txt(role, { x: 4.8, y, w: 7.9, h: 0.4, fontSize: 12, bold: true, color: "FFFFFF", align: "right", valign: "middle" });
+  };
+  const step = (x, y, w, h, color, n, head, text) => {
+    box(SH.rect, { x, y, w, h, fill: { color: "FFFFFF" }, line: { color, width: 1.5 } });
+    box(SH.ellipse, { x: x + 0.1, y: y + 0.1, w: 0.32, h: 0.32, fill: { color }, line: { color, width: 0 } });
+    txt(n, { x: x + 0.1, y: y + 0.1, w: 0.32, h: 0.32, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    txt(head, { x: x + 0.5, y: y + 0.08, w: w - 0.6, h: 0.36, fontSize: 12, bold: true, color: NAVY, valign: "middle" });
+    txt(text, { x: x + 0.12, y: y + 0.52, w: w - 0.24, h: h - 0.58, fontSize: 10.5, color: NAVY, valign: "top" });
+  };
+  lane(1.65, TEAL, "api", "ロール misura_runtime_user(RLS が効く)");
+  const w = 2.85, gap = (12.33 - 4 * w) / 3, y1 = 2.15, h1 = 1.35;
+  [["JWT を検証する", "get_principal が、JWT の sub を user_id にする"],
+   ["tx の先頭で、利用者を伝える", "set_config('request.jwt.claims', {sub}, true)。tx の間だけ有効"],
+   ["SQL を実行する", "アプリの user_id の条件は、残す。RLS は 2 つ目の防御"],
+   ["policy が行を絞る", "user_id = auth.uid() の行だけが、見える、書ける"]].forEach((a, i) => {
+    const x = 0.5 + i * (w + gap);
+    step(x, y1, w, h1, TEAL, String(i + 1), a[0], a[1]);
+    if (i < 3) box(SH.line, { x: x + w + 0.03, y: y1 + h1 / 2, w: gap - 0.06, h: 0, line: { color: SLATE, width: 1.75, endArrowType: "triangle" } });
+  });
+  lane(3.7, ORANGE, "worker", "ロール misura_worker_user(bypassrls で、RLS を迂回)");
+  const y2 = 4.2, h2 = 0.95;
+  step(0.5, y2, 6.05, h2, ORANGE, "A", "利用者を設定しない", "relay、recover、定期バッチは、利用者をまたいで、全行を扱う。job は、行から user_id を読んで動く");
+  step(6.78, y2, 6.05, h2, ORANGE, "B", "bypassrls は、ログインのロールに付ける", "属性は、所属(グループ)で継承されない。グループに付けると、worker が 0 行しか見えない(実際に踏んだ)");
+  card(0.5, 5.35, 3.95, 1.5, "閉じる向きに失敗する", ["設定が無い、空のとき、auth.uid() は NULL", "user_id = NULL は、どの行にも当たらず、0 行"], RED, 11);
+  card(4.69, 5.35, 3.95, 1.5, "利用者の設定が、漏れない", ["第 3 引数は true。false だと、プールの接続に残る", "接続は、次の別の利用者に使い回される"], TEAL, 11);
+  card(8.88, 5.35, 3.95, 1.5, "新しい表の作り方", ["最初から、enable row level security", "policy を付け、rls.verify.sql が、付け忘れを見つける"], SLATE, 11);
+});
+
+// 12 policy の書き方: using と with check の違い
+add(P5, "12. using と with check", "読む条件と、書く条件。他人の行は 0 行になるか、エラーになるか", () => {
+  body("12. RLS", "policy の書き方: using は「見える行」、with check は「書ける行」", "同じ条件を、両方に書く。違うのは、いつ判定されるか。表は、他人の行に当たったときの振る舞い");
+  // 左: policy の SQL
+  box(SH.rect, { x: 0.5, y: 1.7, w: 6.2, h: 2.3, fill: { color: NAVY }, line: { color: NAVY, width: 0 } });
+  const code = ["create policy capture_messages_owner", "  on app.capture_messages", "  for all to misura_runtime", "  using      (user_id = (select auth.uid()))", "  with check (user_id = (select auth.uid()));"];
+  txt(code.map((l, i) => ({ text: l, options: { breakLine: i < code.length - 1 } })),
+    { x: 0.75, y: 1.8, w: 5.8, h: 2.1, fontSize: 12.5, fontFace: "Courier New", color: "FFFFFF", valign: "middle", paraSpaceAfter: 3 });
+  // 右: 2 つの条件
+  card(6.95, 1.7, 5.88, 1.1, "using: 既存の行に、かける条件", ["select で見える行。update と delete の対象になる行", "当たらない行は、無かったことになる"], TEAL, 11);
+  card(6.95, 2.9, 5.88, 1.1, "with check: 書いたあとの行に、かける条件", ["insert する行、update で書き換えたあとの行", "当たらなければ、エラーにして、書かせない"], ORANGE, 11);
+  // 表
+  table([
+    [H("操作"), H("判定するもの"), H("他人の行のとき(他人の user_id で書くとき)")],
+    [L("select"), T("using"), T("見えない。0 行。エラーにはならない")],
+    [L("update、delete"), T("using で対象を決める"), T("対象にならない。0 行。エラーにはならない", BAD)],
+    [L("insert"), T("with check"), T("エラー: new row violates row-level security policy", BAD)],
+    [L("update の新しい値"), T("with check"), T("自分の行を、他人の user_id に書き換えると、エラー", BAD)],
+  ], { x: 0.5, y: 4.2, w: 12.33, colW: [2.2, 3.0, 7.13], rowH: 0.36 });
+  card(0.5, 6.1, 12.33, 0.8, "書き方の決まり", ["(select auth.uid()) と包むと、行ごとに呼ばず、1 回だけ評価される。to public にはせず、misura_runtime だけに効かせる"], SLATE, 11);
 });
 
 const only = process.env.ONLY ? Number(process.env.ONLY) : 0; // 確認用: ページ番号を指定すると、そのスライドだけ作る

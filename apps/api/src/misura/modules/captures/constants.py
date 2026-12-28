@@ -76,3 +76,6 @@ HYBRID_KEYWORD_WEIGHT_STORED_TERMS = 0.75
 # 最新でなくなった(辞書の更新など)ことに気づくのが遅れる。60 秒は、その遅れを許せる
 # 長さとして選んだ(docs/architecture/37-stored-terms-keyword-search.md)。
 STORED_TERMS_READINESS_TTL = timedelta(seconds=60)
+
+CAPTURE_MESSAGE_ROLE_ASSISTANT = "assistant"
+CAPTURE_MESSAGE_ROLE_USER = "user"

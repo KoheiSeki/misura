@@ -93,6 +93,22 @@
         "title": "ApiResponse[UserResponse]",
         "type": "object"
       },
+      "ApiResponse_list_CaptureMessageResponse__": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureMessageResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[list[CaptureMessageResponse]]",
+        "type": "object"
+      },
       "ApiResponse_list_CaptureResponse__": {
         "properties": {
           "data": {
@@ -125,8 +141,42 @@
         "title": "ApiResponse[list[DigestReportResponse]]",
         "type": "object"
       },
+      "CaptureMessageResponse": {
+        "description": "\u8a18\u9332\u306b\u4ed8\u3044\u305f\u3001\u805e\u304d\u8fd4\u3057\u304b\u8fd4\u4fe1\u306e 1 \u4ef6\u3002\n\nposition \u306f\u8a18\u9332\u306e\u4e2d\u3067\u306e\u9806\u756a\u3067\u30011 \u304b\u3089\u59cb\u307e\u308b\u3002\u4e00\u89a7\u306f position \u306e\u6607\u9806\u3002role \u306f\nassistant(Misura \u306e\u805e\u304d\u8fd4\u3057)\u304b user(\u5229\u7528\u8005\u306e\u8fd4\u4fe1)\u3002null \u306b\u306a\u308b\u5024\u306f\u7121\u3044\u3002",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "assistant",
+              "user"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "role",
+          "body",
+          "createdAt"
+        ],
+        "title": "CaptureMessageResponse",
+        "type": "object"
+      },
       "CaptureResponse": {
-        "description": "\u8a18\u9332 1 \u4ef6\u3002\n\nstatus \u306f pending\u3001processing\u3001completed\u3001failed \u306e\u3044\u305a\u308c\u304b\u3002category\u3001route\u3001\nurgency\u3001confidence\u3001policyVersion\u3001questionVersion\u3001processedAt \u306f\u3001\u51e6\u7406\u304c\n\u7d42\u308f\u308b\u307e\u3067 null\u3002clarificationText \u306f\u3001route \u304c clarify \u306e\u3068\u304d\u3060\u3051\u5165\u308b\u3002\nscenario \u306f\u3001completed \u3067 route \u304c shopping\u3001reminder\u3001expense \u306e\u3068\u304d\u3060\u3051\u5165\u308b\u3002",
+        "description": "\u8a18\u9332 1 \u4ef6\u3002\n\nstatus \u306f pending\u3001processing\u3001completed\u3001failed \u306e\u3044\u305a\u308c\u304b\u3002category\u3001route\u3001\nurgency\u3001confidence\u3001policyVersion\u3001questionVersion\u3001processedAt \u306f\u3001\u51e6\u7406\u304c\n\u7d42\u308f\u308b\u307e\u3067 null\u3002clarificationText \u306f\u3001route \u304c clarify \u3067\u3001\u7b54\u3048\u3092\u5f85\u3064\u805e\u304d\u8fd4\u3057\u304c\n\u3042\u308b\u3068\u304d\u3060\u3051\u5165\u308b\u3002\u8fd4\u4fe1\u3092\u9001\u3063\u305f\u3042\u3068\u306e\u518d\u51e6\u7406\u306e\u9593\u3068\u3001\u805e\u304d\u8fd4\u3057\u304c 3 \u56de\u306b\u9054\u3057\u305f\u3042\u3068\u306f\u3001\nroute \u304c clarify \u3067\u3082 null\u3002\nscenario \u306f\u3001completed \u3067 route \u304c shopping\u3001reminder\u3001expense \u306e\u3068\u304d\u3060\u3051\u5165\u308b\u3002",
         "properties": {
           "category": {
             "anyOf": [
@@ -259,6 +309,20 @@
           "updatedAt"
         ],
         "title": "CaptureResponse",
+        "type": "object"
+      },
+      "CreateCaptureReplyRequest": {
+        "description": "\u805e\u304d\u8fd4\u3057\u3078\u306e\u8fd4\u4fe1\u306e\u5165\u529b\u3002\n\nbody \u306f\u524d\u5f8c\u306e\u7a7a\u767d\u3092\u9664\u3044\u3066 1 \u6587\u5b57\u4ee5\u4e0a 500 \u6587\u5b57\u4ee5\u4e0b\u3002\u9055\u53cd\u306f 422 \u3067\u3001errors \u306e pointer \u306f\n/body\u3002\u8fd4\u4fe1\u3067\u304d\u308b\u306e\u306f\u3001completed \u3067 route \u304c clarify\u3001\u304b\u3064 clarificationText \u304c\u5165\u3063\u3066\u3044\u308b\n\u8a18\u9332\u3060\u3051\u3002",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "CreateCaptureReplyRequest",
         "type": "object"
       },
       "CreateCaptureRequest": {
@@ -1313,6 +1377,204 @@
           }
         ],
         "summary": "Update Capture",
+        "tags": [
+          "captures"
+        ]
+      }
+    },
+    "/api/v1/captures/{capture_id}/messages": {
+      "get": {
+        "description": "\u8a18\u9332\u306b\u4ed8\u3044\u305f\u3001\u805e\u304d\u8fd4\u3057\u3068\u8fd4\u4fe1\u3092\u3001\u53e4\u3044\u9806\u306b\u8fd4\u3059\u3002\n\n\u8a18\u9332\u306e\u8a73\u7d30\u306b\u3001\u3084\u308a\u53d6\u308a\u3092\u51fa\u3059\u305f\u3081\u306b\u4f7f\u3046\u3002\u805e\u304d\u8fd4\u3057\u306e\u7121\u3044\u8a18\u9332\u306f\u3001\u7a7a\u306e\u4e00\u89a7\u3067 200\u3002\n\u81ea\u5206\u306e\u8a18\u9332\u3067\u306a\u3044\u3001\u307e\u305f\u306f\u7121\u3051\u308c\u3070 404\u3002",
+        "operationId": "listCaptureMessages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Capture Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_list_CaptureMessageResponse__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication failed."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The requested resource was not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "An unexpected server error occurred."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Capture Messages",
+        "tags": [
+          "captures"
+        ]
+      }
+    },
+    "/api/v1/captures/{capture_id}/replies": {
+      "post": {
+        "description": "\u805e\u304d\u8fd4\u3057\u3078\u306e\u8fd4\u4fe1\u3092\u9001\u308a\u3001\u8a18\u9332\u3092\u3001\u3082\u3046\u4e00\u5ea6\u51e6\u7406\u306b\u56de\u3059\u3002\n\n\u8fd4\u4fe1\u306f\u3001\u8a18\u9332\u306e\u3084\u308a\u53d6\u308a\u306b\u8db3\u3055\u308c\u308b\u3002\u8a18\u9332\u306e\u672c\u6587\u306f\u5909\u308f\u3089\u306a\u3044\u3002\u51e6\u7406\u306e\u4e16\u4ee3\u304c 1 \u3064\u9032\u307f\u3001\nstatus \u306f pending \u306b\u623b\u308a\u3001clarificationText \u306f null \u306b\u306a\u308b\u3002\u51e6\u7406\u304c\u7d42\u308f\u308b\u3068\u3001\u5206\u985e\u304c\n\u6c7a\u307e\u308b\u304b\u3001\u6b21\u306e\u805e\u304d\u8fd4\u3057\u304c clarificationText \u306b\u5165\u308b\u3002\u805e\u304d\u8fd4\u3057\u306f 3 \u56de\u307e\u3067\u3002\u6210\u529f\u306f 202 \u3067\u3001\nLocation \u306b\u8a18\u9332\u306e URL \u3092\u8fd4\u3059\u3002\n\nbody \u304c\u7a7a\u767d\u3060\u3051\u3001\u307e\u305f\u306f 500 \u6587\u5b57\u3092\u8d85\u3048\u308b\u3068\u304d\u306f 422\u3002\u7b54\u3048\u3092\u5f85\u3064\u805e\u304d\u8fd4\u3057\u304c\u7121\u3044\u8a18\u9332\n(\u51e6\u7406\u4e2d\u3001\u805e\u304d\u8fd4\u3057\u306e\u7121\u3044\u5b8c\u4e86\u3001\u8fd4\u4fe1\u6e08\u307f\u3067\u518d\u51e6\u7406\u3092\u5f85\u3064\u8a18\u9332)\u306f 409\u3002\u81ea\u5206\u306e\u8a18\u9332\u3067\u306a\u3044\u3001\n\u307e\u305f\u306f\u7121\u3051\u308c\u3070 404\u3002",
+        "operationId": "createCaptureReply",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Capture Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCaptureReplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_CaptureResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication failed."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The requested resource was not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "An unexpected server error occurred."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Capture Reply",
         "tags": [
           "captures"
         ]

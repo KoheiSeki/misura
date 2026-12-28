@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
@@ -91,3 +92,22 @@ class CaptureTermModel(Base):
     user_id: Mapped[UUID] = mapped_column()
     term: Mapped[str] = mapped_column(primary_key=True)
     term_count: Mapped[int] = mapped_column()
+
+
+class CaptureMessageModel(Base):
+    """記録に付いた、聞き返しと返信の 1 件。
+
+    記録の中の `position`(1 から)の順に並べて、1 つのやり取りになる。主キーに `position` を
+    含めるので、同じ位置への二重の追加は、一意制約で防げる。`user_id` は、RLS の policy が、
+    持ち主を判定するために持つ。
+    """
+
+    __tablename__ = "capture_messages"
+    __table_args__ = {"schema": "app"}  # noqa: RUF012
+
+    capture_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column()
+    position: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[Literal["assistant", "user"]] = mapped_column()
+    body: Mapped[str] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

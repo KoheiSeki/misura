@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from misura.core.models import ApiModel
@@ -27,7 +28,9 @@ class CaptureResponse(ApiModel):
 
     status は pending、processing、completed、failed のいずれか。category、route、
     urgency、confidence、policyVersion、questionVersion、processedAt は、処理が
-    終わるまで null。clarificationText は、route が clarify のときだけ入る。
+    終わるまで null。clarificationText は、route が clarify で、答えを待つ聞き返しが
+    あるときだけ入る。返信を送ったあとの再処理の間と、聞き返しが 3 回に達したあとは、
+    route が clarify でも null。
     scenario は、completed で route が shopping、reminder、expense のときだけ入る。
     """
 
@@ -63,3 +66,27 @@ class ScenarioResponse(ApiModel):
     policy_version: str
     due_at: datetime | None = None
     done_at: datetime | None = None
+
+
+class CreateCaptureReplyRequest(ApiModel):
+    """聞き返しへの返信の入力。
+
+    body は前後の空白を除いて 1 文字以上 500 文字以下。違反は 422 で、errors の pointer は
+    /body。返信できるのは、completed で route が clarify、かつ clarificationText が入っている
+    記録だけ。
+    """
+
+    body: str
+
+
+class CaptureMessageResponse(ApiModel):
+    """記録に付いた、聞き返しか返信の 1 件。
+
+    position は記録の中での順番で、1 から始まる。一覧は position の昇順。role は
+    assistant(Misura の聞き返し)か user(利用者の返信)。null になる値は無い。
+    """
+
+    position: int
+    role: Literal["assistant", "user"]
+    body: str
+    created_at: datetime

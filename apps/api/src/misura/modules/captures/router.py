@@ -22,7 +22,9 @@ from misura.modules.captures.constants import (
 )
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.schemas import (
+    CaptureMessageResponse,
     CaptureResponse,
+    CreateCaptureReplyRequest,
     CreateCaptureRequest,
     ScenarioResponse,
     UpdateCaptureRequest,
@@ -31,10 +33,12 @@ from misura.modules.captures.search_readiness import StoredTermsReadiness
 from misura.modules.captures.service import CaptureService
 from misura.modules.captures.types import (
     Capture,
+    CaptureMessage,
     CaptureScenario,
     CreateCaptureCommand,
     CreateCaptureResult,
     ListCapturesQuery,
+    ReplyToCaptureCommand,
     SearchCapturesQuery,
     TodayCapturesQuery,
     UpdateCaptureCommand,
@@ -144,6 +148,48 @@ async def retry_capture(
     """
 
     capture = await service.retry_capture(principal.user_id, capture_id)
+    response.headers["Location"] = f"/api/v1/captures/{capture.id}"
+    return ApiResponse(data=_to_capture_response(capture))
+
+
+@router.post(
+    "/{capture_id}/replies",
+    operation_id="createCaptureReply",
+    response_model=ApiResponse[CaptureResponse],
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=problem_responses(
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_404_NOT_FOUND,
+        status.HTTP_409_CONFLICT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ),
+    dependencies=[Depends(RateLimited(rule=AI_RETRY))],
+)
+async def create_capture_reply(
+    capture_id: UUID,
+    body: CreateCaptureReplyRequest,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: CaptureService = Depends(_get_capture_service),
+):
+    """聞き返しへの返信を送り、記録を、もう一度処理に回す。
+
+    返信は、記録のやり取りに足される。記録の本文は変わらない。処理の世代が 1 つ進み、
+    status は pending に戻り、clarificationText は null になる。処理が終わると、分類が
+    決まるか、次の聞き返しが clarificationText に入る。聞き返しは 3 回まで。成功は 202 で、
+    Location に記録の URL を返す。
+
+    body が空白だけ、または 500 文字を超えるときは 422。答えを待つ聞き返しが無い記録
+    (処理中、聞き返しの無い完了、返信済みで再処理を待つ記録)は 409。自分の記録でない、
+    または無ければ 404。
+    """
+
+    command = ReplyToCaptureCommand(
+        user_id=principal.user_id, capture_id=capture_id, body=body.body
+    )
+    capture = await service.reply_to_capture(command)
     response.headers["Location"] = f"/api/v1/captures/{capture.id}"
     return ApiResponse(data=_to_capture_response(capture))
 
@@ -334,6 +380,34 @@ async def list_captures(
     )
 
 
+@router.get(
+    "/{capture_id}/messages",
+    operation_id="listCaptureMessages",
+    response_model=ApiResponse[list[CaptureMessageResponse]],
+    responses=problem_responses(
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_404_NOT_FOUND,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ),
+    dependencies=[Depends(RateLimited(rule=DEFAULT))],
+)
+async def list_capture_messages(
+    capture_id: UUID,
+    principal: Principal = Depends(get_principal),
+    service: CaptureService = Depends(_get_capture_service),
+):
+    """記録に付いた、聞き返しと返信を、古い順に返す。
+
+    記録の詳細に、やり取りを出すために使う。聞き返しの無い記録は、空の一覧で 200。
+    自分の記録でない、または無ければ 404。
+    """
+
+    messages = await service.list_capture_messages(principal.user_id, capture_id)
+    return ApiResponse(data=[_to_capture_message_response(message) for message in messages])
+
+
 @router.patch(
     "/{capture_id}",
     operation_id="updateCapture",
@@ -451,6 +525,24 @@ def _to_capture_response(capture: Capture) -> CaptureResponse:
         processed_at=capture.processed_at,
         clarification_text=capture.clarification_text,
         scenario=_to_scenario_response(capture.scenario),
+    )
+
+
+def _to_capture_message_response(message: CaptureMessage) -> CaptureMessageResponse:
+    """ドメインの CaptureMessage を、API のレスポンスに直す。
+
+    Args:
+        message: 記録に付いたメッセージ。
+
+    Returns:
+        API のレスポンスのメッセージ。
+    """
+
+    return CaptureMessageResponse(
+        position=message.position,
+        role=message.role,
+        body=message.body,
+        created_at=message.created_at,
     )
 
 

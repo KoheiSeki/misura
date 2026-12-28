@@ -41,6 +41,8 @@ def _client(limiter: _RejectingLimiter) -> TestClient:
 _ROUTES = [
     ("POST", "/api/v1/captures", CAPTURE_CREATE),
     ("POST", f"/api/v1/captures/{_ID}/retry", AI_RETRY),
+    ("POST", f"/api/v1/captures/{_ID}/replies", AI_RETRY),
+    ("GET", f"/api/v1/captures/{_ID}/messages", DEFAULT),
     ("POST", f"/api/v1/digest-reports/{_ID}/retry", AI_RETRY),
     ("GET", "/api/v1/captures/search?q=milk", SEARCH),
     ("POST", f"/api/v1/captures/{_ID}/scenario/accept", DEFAULT),
