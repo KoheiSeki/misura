@@ -114,7 +114,7 @@ def propose_capture_scenario(
     Args:
         route: 確定した route。
         raw_text: Capture の本文。
-        now: 現在時刻。aware な datetime。期限の計算にだけ使う。
+        now: 日を数え始める時点。aware な datetime。期限の計算にだけ使う。
         timezone: ユーザーの IANA 名。期限の計算にだけ使う。
 
     Returns:

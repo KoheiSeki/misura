@@ -247,6 +247,7 @@ class CaptureService:
             processing_generation=capture.processing_generation,
             timezone=timezone,
             has_same_content_embedding=has_embedding,
+            created_at=capture.created_at,
             conversation=tuple(conversation),
         )
 

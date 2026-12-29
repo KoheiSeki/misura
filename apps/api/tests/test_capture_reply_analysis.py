@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4, uuid7
 
@@ -73,6 +74,7 @@ def _input(conversation: tuple[ConversationTurn, ...] = ()) -> CaptureProcessing
         processing_generation=2,
         timezone="Asia/Tokyo",
         has_same_content_embedding=False,
+        created_at=datetime(2026, 12, 28, 0, 0, tzinfo=UTC),
         conversation=conversation,
     )
 
@@ -91,6 +93,7 @@ def test_the_input_has_no_conversation_by_default() -> None:
         processing_generation=1,
         timezone="Asia/Tokyo",
         has_same_content_embedding=False,
+        created_at=datetime(2026, 12, 28, 0, 0, tzinfo=UTC),
     )
 
     assert plain.conversation == ()

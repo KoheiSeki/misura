@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -11,7 +10,6 @@ from misura.ai.classification import (
     normalize_clarification_text,
 )
 from misura.ai.embedding import Embedding, TextEmbedder
-from misura.core.timezone import utc_now
 from misura.modules.captures.constants import CAPTURE_ROUTE_CLARIFY
 from misura.modules.captures.conversation import (
     ConversationTurn,
@@ -43,6 +41,8 @@ class CaptureProcessingInput:
         timezone: 所有者のタイムゾーン。リマインダーのシナリオの日時の計算に使う。
         has_same_content_embedding: 同じ本文の embedding が保存済みか。True なら、
             embedding を作り直さない。
+        created_at: 記録した日時。「明日」などの日を、ここから数える。処理した日時から
+            数えると、返信ややり直しが後日のとき、期限がずれるため。
         conversation: これまでの聞き返しと返信。古い順。最初の処理では空。
             `raw_text` には含めない。解析器が、`build_conversation_text` で本文と合わせて、
             AI に渡す。
@@ -54,6 +54,7 @@ class CaptureProcessingInput:
     processing_generation: int
     timezone: str
     has_same_content_embedding: bool
+    created_at: datetime
     conversation: tuple[ConversationTurn, ...] = ()
 
 
@@ -99,22 +100,18 @@ class CaptureAnalyzer:
         classifier: CaptureClassifier,
         generator: ClarificationGenerator,
         embedder: TextEmbedder,
-        *,
-        clock: Callable[[], datetime] = utc_now,
     ) -> None:
-        """解析に使う AI の部品と、時計を受け取る。
+        """解析に使う AI の部品を受け取る。
 
         Args:
             classifier: 本文を分類する部品。
             generator: 確認質問の文を作る部品。
             embedder: 本文の embedding を作る部品。
-            clock: 現在時刻を返す関数。リマインダーの日時の基準になる。試験で差し替える。
         """
 
         self._classifier = classifier
         self._generator = generator
         self._embedder = embedder
-        self._clock = clock
 
     async def analyze(self, capture_input: CaptureProcessingInput) -> CaptureAnalysis:
         """本文とやり取りを分類し、route に応じた確認質問、シナリオ、embedding を作る。
@@ -167,7 +164,7 @@ class CaptureAnalyzer:
         scenario = propose_capture_scenario(
             route=route,
             raw_text=capture_input.raw_text,
-            now=self._clock(),
+            now=capture_input.created_at,
             timezone=capture_input.timezone,
         )
 

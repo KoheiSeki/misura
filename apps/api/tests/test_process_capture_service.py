@@ -269,8 +269,9 @@ def _capture(
     status: str = CAPTURE_STATUS_PENDING,
     generation: int = 1,
     raw_text: str = "牛乳を買う",
+    created_at: datetime | None = None,
 ) -> Capture:
-    now = datetime.now(UTC)
+    now = created_at or datetime.now(UTC)
     return Capture(
         id=uuid7(),
         user_id=uuid4(),
@@ -321,7 +322,6 @@ def _parts(
         classifier=classifier or FakeCaptureClassifier(),
         generator=generator or FakeClarificationGenerator(),
         embedder=embedder,
-        **({"clock": clock} if clock is not None else {}),
     )
     return service, analyzer
 
@@ -684,6 +684,7 @@ def _input(**overrides: object) -> CaptureProcessingInput:
         "processing_generation": 1,
         "timezone": "Asia/Tokyo",
         "has_same_content_embedding": False,
+        "created_at": NOW,
     }
     values.update(overrides)
     return CaptureProcessingInput(**values)  # type: ignore[arg-type]
@@ -705,6 +706,7 @@ async def test_claim_capture_moves_pending_to_processing_and_returns_the_input()
         processing_generation=1,
         timezone="America/New_York",
         has_same_content_embedding=True,
+        created_at=capture.created_at,
     )
     assert repository.capture is not None
     assert repository.capture.status == CAPTURE_STATUS_PROCESSING
@@ -779,7 +781,6 @@ async def test_the_analyzer_returns_the_analysis_for_the_input() -> None:
         classifier=RecordingClassifier(),
         generator=FakeClarificationGenerator(),
         embedder=FakeTextEmbedder(),
-        clock=lambda: NOW,
     )
 
     analysis = await analyzer.analyze(_input())
@@ -813,7 +814,6 @@ async def test_the_analyzer_uses_the_timezone_of_the_input_for_a_reminder() -> N
         classifier=FakeCaptureClassifier(),
         generator=FakeClarificationGenerator(),
         embedder=FakeTextEmbedder(),
-        clock=lambda: NOW,
     )
 
     analysis = await analyzer.analyze(
@@ -823,6 +823,24 @@ async def test_the_analyzer_uses_the_timezone_of_the_input_for_a_reminder() -> N
     assert analysis.route == "reminder"
     assert analysis.scenario is not None
     assert analysis.scenario.due_at == datetime(2026, 11, 11, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_the_analyzer_counts_the_days_from_when_the_capture_was_written() -> None:
+    # 記録した 3 日後に処理し直しても(返信、やり直し)、「明日」は記録した日の翌日のまま
+    analyzer = CaptureAnalyzer(
+        classifier=FakeCaptureClassifier(),
+        generator=FakeClarificationGenerator(),
+        embedder=FakeTextEmbedder(),
+    )
+    written_at = datetime(2020, 3, 1, 6, 0, tzinfo=UTC)
+
+    analysis = await analyzer.analyze(
+        _input(raw_text="明日の 9 時に起こして", created_at=written_at)
+    )
+
+    assert analysis.scenario is not None
+    assert analysis.scenario.due_at == datetime(2020, 3, 2, 0, 0, tzinfo=UTC)
 
 
 @pytest.mark.asyncio
@@ -1013,11 +1031,11 @@ async def test_process_capture_does_not_embed_blank_text() -> None:
 
 @pytest.mark.asyncio
 async def test_reminder_saves_due_at_and_urgency_score() -> None:
-    capture = _capture(raw_text="明日の 9 時に起こして")
+    capture = _capture(raw_text="明日の 9 時に起こして", created_at=NOW)
     repository = FakeProcessCaptureRepository(capture)
     profiles = FakeProfileRepository("Asia/Tokyo")
 
-    await _service(repository, profiles=profiles, clock=lambda: NOW).process_capture(capture.id, 1)
+    await _service(repository, profiles=profiles).process_capture(capture.id, 1)
 
     assert repository.capture is not None
     assert repository.capture.route == "reminder"
