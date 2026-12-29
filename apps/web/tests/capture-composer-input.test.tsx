@@ -31,4 +31,14 @@ describe("CaptureComposerView input", () => {
 
     expect(screen.queryByLabelText("記録する")).toBeNull();
   });
+
+  it("shows the result message outside the input panel", () => {
+    const { container } = render(
+      <CaptureComposerView message="記録しました。" />,
+    );
+    const form = container.querySelector("form") as HTMLFormElement;
+    const message = screen.getByText("記録しました。");
+
+    expect(form.contains(message)).toBe(false);
+  });
 });
