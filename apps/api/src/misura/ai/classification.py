@@ -16,6 +16,16 @@ CaptureCategory = Literal["shopping", "reminder", "expense", "note", "chat"]
 CAPTURE_CATEGORY_ORDER: tuple[str, ...] = get_args(CaptureCategory)
 CAPTURE_CATEGORIES: frozenset[str] = frozenset(CAPTURE_CATEGORY_ORDER)
 
+# category ごとの意味。分類器と聞き返しの AI に、同じ文を渡す。聞き返しは、分類が決まる
+# 答えを引き出すためのものなので、2 つの意味がずれないよう、1 か所に置く
+CAPTURE_CATEGORY_CRITERIA: dict[str, str] = {
+    CAPTURE_CATEGORY_SHOPPING: "買う、注文する、在庫を補う",
+    CAPTURE_CATEGORY_REMINDER: "時刻や日付を伴う予定、想起",
+    CAPTURE_CATEGORY_EXPENSE: "金額を伴う支出の記録",
+    CAPTURE_CATEGORY_NOTE: "後で読む、保管する情報",
+    CAPTURE_CATEGORY_CHAT: "会話、感想、上のどれにも決まらない雑談",
+}
+
 CLARIFICATION_FALLBACK_TEXT = "もう少し具体的に教えてください。"
 CLARIFICATION_TEXT_MAX_LENGTH = 500
 

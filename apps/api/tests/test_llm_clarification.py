@@ -4,9 +4,15 @@ from types import SimpleNamespace
 import pytest
 from openai import APITimeoutError, RateLimitError
 
+from misura.ai import classification
 from misura.ai.classification import CLARIFICATION_FALLBACK_TEXT, ClarificationProviderError
 from misura.ai.llm_clarification import LlmClarificationGenerator, SdkClarificationClient
 from misura.ai.metrics import llm_call_count, reset_llm_call
+from misura.modules.captures.constants import (
+    CAPTURE_MESSAGE_ROLE_ASSISTANT,
+    CAPTURE_MESSAGE_ROLE_USER,
+)
+from misura.modules.captures.conversation import ConversationTurn, build_conversation_text
 
 
 class _Timeout(APITimeoutError):
@@ -178,3 +184,45 @@ async def test_sdk_client_prompt_mentions_json_for_json_mode(
     assert fake.create_kwargs["response_format"] == {"type": "json_object"}
     messages = list(fake.create_kwargs["messages"])  # type: ignore[call-overload]
     assert any("json" in str(message["content"]).lower() for message in messages)
+
+
+def _sent_messages(fake: FakeAsyncOpenAI) -> dict[str, str]:
+    messages = list(fake.create_kwargs["messages"])  # type: ignore[call-overload]
+    return {str(message["role"]): str(message["content"]) for message in messages}
+
+
+@pytest.mark.asyncio
+async def test_sdk_client_tells_the_model_what_each_category_means(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeAsyncOpenAI(result='{"question":"メモとして残しますか"}')
+    monkeypatch.setattr("misura.ai.llm_clarification.AsyncOpenAI", lambda **kwargs: fake)
+
+    await SdkClarificationClient().complete_json(text="牛乳", category="shopping")
+
+    criteria = classification.CAPTURE_CATEGORY_CRITERIA
+    assert set(criteria) == classification.CAPTURE_CATEGORIES
+    system = _sent_messages(fake)["system"]
+    for category, meaning in criteria.items():
+        assert f"{category}: {meaning}" in system
+
+
+@pytest.mark.asyncio
+async def test_sdk_client_sends_the_conversation_with_each_label_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeAsyncOpenAI(result='{"question":"メモとして残しますか"}')
+    monkeypatch.setattr("misura.ai.llm_clarification.AsyncOpenAI", lambda **kwargs: fake)
+    text = build_conversation_text(
+        "牛乳",
+        [
+            ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body="買いますか"),
+            ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body="買う"),
+        ],
+    )
+
+    await SdkClarificationClient().complete_json(text=text, category="shopping")
+
+    user = _sent_messages(fake)["user"]
+    assert text in user
+    assert user.count("本文:") == 1

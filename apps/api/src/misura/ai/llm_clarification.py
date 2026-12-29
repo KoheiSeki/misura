@@ -12,12 +12,34 @@ from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from misura.ai.classification import (
+    CAPTURE_CATEGORY_CRITERIA,
     CLARIFICATION_FALLBACK_TEXT,
     ClarificationProviderError,
     normalize_clarification_text,
 )
 from misura.ai.metrics import record_llm_call
 from misura.core.config import get_settings
+
+_CATEGORY_LINES = "\n".join(
+    f"- {category}: {meaning}" for category, meaning in CAPTURE_CATEGORY_CRITERIA.items()
+)
+
+# 目的(どの種類かを決める)を伝える。伝えないと、AI は内容の細部を聞き、答えてもらっても
+# 分類が決まらない
+_SYSTEM_PROMPT = f"""あなたは、短い記録を整理するアプリ Misura の聞き返しを作る。
+目的は、記録を次の 5 つの種類のどれとして扱うかを決めること。
+{_CATEGORY_LINES}
+category は、確信の低い、今の推測である。
+
+聞き返しの決まり:
+- 利用者がこの記録をどう扱いたいかが分かる質問を、1 つだけ作る。
+- 内容の細かい説明は求めない。種類を決める役に立たないため。
+- ありそうな種類を 2 つか 3 つに絞り、普段の言葉で選べるように聞く。英語の種類の名前は出さない。
+- 「聞き返し」と「返信」があれば、それまでのやり取りである。返信で分かったことを前提にし、\
+同じことを聞き直さない。
+- 60 文字くらいまでの、短い 1 文にする。
+
+返答は {{"question":"..."}} の形の JSON だけにする。"""
 
 
 class ClarificationModelClient(Protocol):
@@ -36,15 +58,11 @@ class SdkClarificationClient:
         messages: Iterable[ChatCompletionMessageParam] = [
             {
                 "role": "system",
-                "content": (
-                    "聞き返しを1つだけ作る。"
-                    '返答は {"question":"..."} の形の JSON だけにする。'
-                    "question は500文字以内にする。"
-                ),
+                "content": _SYSTEM_PROMPT,
             },
             {
                 "role": "user",
-                "content": f"category: {category}\n本文: {text}",
+                "content": f"category: {category}\n記録:\n{text}",
             },
         ]
         try:
