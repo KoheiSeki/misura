@@ -140,3 +140,40 @@ describe("presentApiClientError", () => {
     }
   });
 });
+
+describe("presentApiClientError for 409", () => {
+  it("says the state has changed and asks to reload, without a request id", () => {
+    const presentation = presentApiClientError({
+      kind: "problem",
+      problem: problem(409),
+    });
+
+    expect(presentation).toEqual({
+      message:
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
+      action: "reload",
+    });
+  });
+});
+
+describe("presentApiClientError for 429", () => {
+  it("asks the user to wait, without a re-login or a reload action", () => {
+    const presentation = presentApiClientError({
+      kind: "problem",
+      problem: problem(429),
+    });
+
+    expect(presentation).not.toBeNull();
+    expect(presentation?.message).toContain("少し待って");
+    expect(presentation?.action).toBeUndefined();
+    for (const word of TECHNICAL_WORDS) {
+      expect(presentation?.message).not.toContain(word);
+    }
+  });
+
+  it("does not offer re-login", () => {
+    expect(shouldOfferReLogin({ kind: "problem", problem: problem(429) })).toBe(
+      false,
+    );
+  });
+});

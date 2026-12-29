@@ -303,7 +303,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 
 | 順 | 作業 | 状態 |
 | --- | --- | --- |
-| 4c | 聞き返しへの返信(thread)。2 つの PR(`feat/capture-replies`: DB、api、worker。`feat/capture-replies-web`: 画面と、web 全体の 429 の文言。RED のテストも書いた。ガイド 48 の 4-5、4-6) | ガイド([48](./48-guide-capture-replies.md))と RED のテストを書いた(2026-12-28)。返信は、記録にぶら下がるメッセージとして保存する(新しい表 `capture_messages`。RLS 付き)。元の本文と返信を合わせて記録し直す。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)。**api の実装は済み**(2026-12-28。`feat/capture-replies`、PR はこれから。ローカルで、fake の AI で、返信、409、3 回の上限を確かめた。48 の 9-1)。web は、これから(`feat/capture-replies-web`)。**未確認:** 本物の AI での、返信のあとの挙動、再分類の費用と時間 |
+| 4c | 聞き返しへの返信(thread)。2 つの PR(`feat/capture-replies`: DB、api、worker。`feat/capture-replies-web`: 画面と、web 全体の 429 の文言。RED のテストも書いた。ガイド 48 の 4-5、4-6) | ガイド([48](./48-guide-capture-replies.md))と RED のテストを書いた(2026-12-28)。返信は、記録にぶら下がるメッセージとして保存する(新しい表 `capture_messages`。RLS 付き)。元の本文と返信を合わせて記録し直す。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残す。画面は、[画面一覧](./33-week10-5-ui-screens.html)の記録の詳細の 8 から 10。**4b の前に行う**(rate limit と Jev の上限で、費用に頭打ちがあり、今、困っているため)。**api は #35 で merge 済み**(2026-12-28。ローカルで、fake の AI で、返信、409、3 回の上限を確かめた。48 の 9-1)。**web の実装は済み**(2026-12-29。`feat/capture-replies-web`、merge はこれから。48 の 9-2)。**残り:** 本物の AI で、返信しても、ほぼ同じ聞き返しが返る例があった(聞き返しの文の質。原因は未確認)。**未確認:** 再分類の費用と時間 |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 

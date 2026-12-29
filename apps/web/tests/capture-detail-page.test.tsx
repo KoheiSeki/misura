@@ -1,20 +1,27 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getCaptureFromApiMock, notFoundMock, requireUserMock } = vi.hoisted(
-  () => ({
-    getCaptureFromApiMock: vi.fn(),
-    notFoundMock: vi.fn(),
-    requireUserMock: vi.fn(),
-  }),
-);
+const {
+  getCaptureFromApiMock,
+  listCaptureMessagesFromApiMock,
+  notFoundMock,
+  requireUserMock,
+} = vi.hoisted(() => ({
+  getCaptureFromApiMock: vi.fn(),
+  listCaptureMessagesFromApiMock: vi.fn(),
+  notFoundMock: vi.fn(),
+  requireUserMock: vi.fn(),
+}));
 
 vi.mock("@/lib/api/capture", () => ({
   getCaptureFromApi: getCaptureFromApiMock,
+  listCaptureMessagesFromApi: listCaptureMessagesFromApiMock,
 }));
 vi.mock("@/features/capture/actions", () => ({
   deleteCaptureAction: vi.fn(),
   getCaptureAction: vi.fn(),
+  listCaptureMessagesAction: vi.fn(),
+  replyToCaptureAction: vi.fn(),
   retryCaptureAction: vi.fn(),
   updateCaptureAction: vi.fn(),
 }));
@@ -32,6 +39,7 @@ import CaptureNotFound from "@/app/(app)/captures/[captureId]/not-found";
 describe("CaptureDetailPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listCaptureMessagesFromApiMock.mockResolvedValue({ ok: true, data: [] });
   });
 
   it("renders the fetched capture in the detail editor", async () => {
@@ -161,5 +169,71 @@ describe("CaptureDetailPage", () => {
 
     expect(html).toContain("記録が見つかりません");
     expect(html).toContain('href="/captures"');
+  });
+  it("loads the messages of the capture and shows the thread and the reply field", async () => {
+    getCaptureFromApiMock.mockResolvedValue({
+      ok: true,
+      data: {
+        id: "capture-1",
+        rawText: "牛乳",
+        status: "completed",
+        route: "clarify",
+        clarificationText: "買いますか。",
+        createdAt: "2026-12-27T15:23:00Z",
+        updatedAt: "2026-12-27T15:23:00Z",
+      },
+    });
+    listCaptureMessagesFromApiMock.mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          position: 1,
+          role: "assistant",
+          body: "買いますか。",
+          createdAt: "2026-12-27T15:23:00Z",
+        },
+      ],
+    });
+
+    const html = renderToStaticMarkup(
+      await CaptureDetailPage({
+        params: Promise.resolve({ captureId: "capture-1" }),
+      }),
+    );
+
+    expect(listCaptureMessagesFromApiMock).toHaveBeenCalledWith("capture-1");
+    expect(html).toContain("やり取り");
+    expect(html).toContain("買いますか。");
+    expect(html).toContain("00:23");
+    expect(html).toContain("返信を書く");
+  });
+
+  it("still shows the capture when the messages cannot be loaded", async () => {
+    getCaptureFromApiMock.mockResolvedValue({
+      ok: true,
+      data: {
+        id: "capture-1",
+        rawText: "牛乳",
+        status: "completed",
+        route: "clarify",
+        clarificationText: "買いますか。",
+        createdAt: "2026-12-27T15:23:00Z",
+        updatedAt: "2026-12-27T15:23:00Z",
+      },
+    });
+    listCaptureMessagesFromApiMock.mockResolvedValue({
+      ok: false,
+      error: { kind: "network" },
+    });
+
+    const html = renderToStaticMarkup(
+      await CaptureDetailPage({
+        params: Promise.resolve({ captureId: "capture-1" }),
+      }),
+    );
+
+    expect(html).toContain("牛乳");
+    expect(html).toContain("買いますか。");
+    expect(html).not.toContain("やり取り");
   });
 });
