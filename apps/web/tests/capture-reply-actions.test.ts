@@ -99,7 +99,8 @@ describe("replyToCaptureAction", () => {
 
     expect(state).toEqual({
       status: "error",
-      message: "いまは返信できません。記録を開き直してください。",
+      message:
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
     });
     expect(revalidatePathMock).not.toHaveBeenCalled();
   });

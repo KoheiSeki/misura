@@ -642,7 +642,8 @@ describe("retryCaptureAction", () => {
     expect(revalidatePathMock).not.toHaveBeenCalled();
     expect(state).toEqual({
       status: "error",
-      message: "操作を完了できませんでした。もう一度お試しください",
+      message:
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
     });
   });
 

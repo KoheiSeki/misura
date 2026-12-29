@@ -2,11 +2,14 @@ import "server-only";
 
 import {
   type ApiResponseWithMetaListCaptureResponseCursorMeta,
+  type CaptureMessageResponse,
   type CaptureResponse,
   acceptCaptureScenario,
   createCapture,
+  createCaptureReply,
   deleteCapture,
   getCapture,
+  listCaptureMessages,
   listCaptures,
   listTodayCaptures,
   markCaptureScenarioDone,
@@ -130,6 +133,34 @@ export async function listCapturesFromApi({
     },
   });
   return normalizeGeneratedEnvelopeResult(result);
+}
+
+/**
+ * 記録に付いた、聞き返しと返信のやり取りを、古い順に読む。
+ *
+ * 記録の詳細に、thread を出すために使う。`clarificationText` は最新の聞き返しだけなので、
+ * 2 回目以降の返信のあとは、これまでのやり取りを、ここから読む。
+ *
+ * @param captureId - やり取りを読む記録の id。
+ * @returns position の昇順のメッセージ。聞き返しの無い記録なら空の配列。自分の記録でない、
+ *   または無ければ not-found の失敗。
+ */
+export async function listCaptureMessagesFromApi(
+  captureId: string,
+): Promise<ApiResult<CaptureMessageResponse[]>> {
+  const context = await getServerApiContext();
+  if (!context.ok) {
+    return context;
+  }
+
+  const result = await listCaptureMessages({
+    baseUrl: context.baseUrl,
+    auth: context.accessToken,
+    path: {
+      capture_id: captureId,
+    },
+  });
+  return normalizeGeneratedResult(result);
 }
 
 /**
@@ -309,6 +340,39 @@ export async function unmarkCaptureScenarioDoneFromApi(
   const result = await unmarkCaptureScenarioDone({
     baseUrl: context.baseUrl,
     auth: context.accessToken,
+    path: {
+      capture_id: captureId,
+    },
+  });
+  return normalizeGeneratedResult(result);
+}
+
+/**
+ * 聞き返しへの返信を送り、記録を、もう一度処理に回す。
+ *
+ * 本文の検証(空白だけ、500 文字を超える)は、api が行い、422 の失敗になる。答えを待つ
+ * 聞き返しが無い記録(処理中、返信済みで再処理を待つ記録など)は、409 の失敗になる。
+ * どちらも、そのまま失敗として返す。文言を決めるのは、呼び出し側(Server Action)。
+ *
+ * @param captureId - 返信する記録の id。
+ * @param body - 返信の本文。前後の空白は、api が除く。
+ * @returns 処理の世代が進み、status が pending に戻った記録。`clarificationText` は `null`。
+ */
+export async function replyToCaptureFromApi(
+  captureId: string,
+  body: string,
+): Promise<ApiResult<CaptureResponse>> {
+  const context = await getServerApiContext();
+  if (!context.ok) {
+    return context;
+  }
+
+  const result = await createCaptureReply({
+    baseUrl: context.baseUrl,
+    auth: context.accessToken,
+    body: {
+      body,
+    },
     path: {
       capture_id: captureId,
     },

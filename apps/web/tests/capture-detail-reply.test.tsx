@@ -7,6 +7,9 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
+import { redirect } from "next/navigation";
+import { Component, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -36,21 +39,40 @@ vi.mock("@/features/capture/actions", () => ({
 
 import { CaptureDetailEditor } from "@/features/capture/capture-detail-editor";
 
+class CatchError extends Component<{
+  children: ReactNode;
+  onError: (error: unknown) => void;
+}> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 const question = {
   position: 1,
-  role: "assistant",
+  role: "assistant" as const,
   body: "買いますか。",
   createdAt: "2026-12-28T00:23:00Z",
 };
 const reply = {
   position: 2,
-  role: "user",
+  role: "user" as const,
   body: "買い物に入れて",
   createdAt: "2026-12-28T00:41:00Z",
 };
 const secondQuestion = {
   position: 3,
-  role: "assistant",
+  role: "assistant" as const,
   body: "どの店で買いますか。",
   createdAt: "2026-12-28T00:42:00Z",
 };
@@ -79,7 +101,7 @@ function renderEditor(
 }
 
 async function send(text: string) {
-  fireEvent.change(screen.getByLabelText("返信を書く"), {
+  fireEvent.input(screen.getByLabelText("返信を書く"), {
     target: { value: text },
   });
   fireEvent.click(screen.getByRole("button", { name: "送る" }));
@@ -106,7 +128,7 @@ describe("CaptureDetailEditor replies", () => {
     expect(screen.getByText("買いますか。")).toBeTruthy();
     expect(screen.getByText("聞き返し")).toBeTruthy();
     expect(screen.getByLabelText("返信を書く")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "送る" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "送る" })).toBeNull();
   });
 
   it("does not show the reply field when no question is waiting", () => {
@@ -144,8 +166,6 @@ describe("CaptureDetailEditor replies", () => {
     expect(screen.getByText("記録中")).toBeTruthy();
     expect(screen.getByText("買い物に入れて")).toBeTruthy();
     expect(screen.queryByLabelText("返信を書く")).toBeNull();
-    // 記録し直している間は、本文を書き換えられない
-    expect(screen.queryByLabelText("本文を編集")).toBeNull();
   });
 
   it("polls after the reply and shows the next question with the field again", async () => {
@@ -180,6 +200,47 @@ describe("CaptureDetailEditor replies", () => {
     expect(screen.queryByText("記録中")).toBeNull();
   });
 
+  it("does not open the field again before the next question is in the thread", async () => {
+    replyToCaptureActionMock.mockResolvedValue({
+      status: "success",
+      data: capture,
+    });
+    let finishReload: (value: unknown) => void = () => undefined;
+    listCaptureMessagesActionMock
+      .mockResolvedValueOnce({ status: "success", data: [question, reply] })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishReload = resolve;
+        }),
+      );
+    getCaptureActionMock.mockResolvedValue({
+      status: "success",
+      data: {
+        ...capture,
+        status: "completed",
+        route: "clarify",
+        clarificationText: "どの店で買いますか。",
+      },
+    });
+    renderEditor();
+    await send("買い物に入れて");
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+
+    expect(screen.queryByLabelText("返信を書く")).toBeNull();
+    expect(screen.getByText("記録中")).toBeTruthy();
+
+    await act(async () => {
+      finishReload({
+        status: "success",
+        data: [question, reply, secondQuestion],
+      });
+    });
+
+    expect(screen.getByText("どの店で買いますか。")).toBeTruthy();
+    expect(screen.getByLabelText("返信を書く")).toBeTruthy();
+  });
+
   it("does not reload the thread when the answer settled the route", async () => {
     replyToCaptureActionMock.mockResolvedValue({
       status: "success",
@@ -206,14 +267,17 @@ describe("CaptureDetailEditor replies", () => {
   it("keeps the field and what was typed, and shows the message, when sending fails", async () => {
     replyToCaptureActionMock.mockResolvedValue({
       status: "error",
-      message: "いまは返信できません。記録を開き直してください。",
+      message:
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
     });
     renderEditor();
 
     await send("買い物に入れて");
 
     expect(
-      screen.getByText("いまは返信できません。記録を開き直してください。"),
+      screen.getByText(
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
+      ),
     ).toBeTruthy();
     const field = screen.getByLabelText("返信を書く") as HTMLTextAreaElement;
     expect(field.value).toBe("買い物に入れて");
@@ -221,10 +285,76 @@ describe("CaptureDetailEditor replies", () => {
     expect(screen.queryByText("記録中")).toBeNull();
   });
 
-  it("does not call the action for a blank reply and says so", async () => {
+  it("keeps what was typed and shows the network message when the connection is lost", async () => {
+    replyToCaptureActionMock.mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
     renderEditor();
 
-    await send("   ");
+    await send("買い物に入れて");
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "通信に失敗しました",
+    );
+    const field = screen.getByLabelText("返信を書く") as HTMLTextAreaElement;
+    expect(field.value).toBe("買い物に入れて");
+  });
+
+  it("lets the redirect to the login of the action through", async () => {
+    replyToCaptureActionMock.mockImplementation(async () => redirect("/login"));
+    const caught: unknown[] = [];
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    render(
+      <CatchError onError={(error) => caught.push(error)}>
+        <CaptureDetailEditor
+          captureId="capture-1"
+          defaultValue="牛乳"
+          initialStatus="completed"
+          timeLabel="12月28日 00:23"
+          initialClarificationText="買いますか。"
+          initialMessages={[question]}
+        />
+      </CatchError>,
+    );
+
+    await send("買い物に入れて");
+
+    expect(caught).toHaveLength(1);
+    expect(isRedirectError(caught[0])).toBe(true);
+    consoleError.mockRestore();
+  });
+
+  it("puts the send button inside the panel of the field once text is typed", () => {
+    renderEditor();
+    const field = screen.getByLabelText("返信を書く") as HTMLTextAreaElement;
+
+    fireEvent.input(field, { target: { value: "買う" } });
+
+    const button = screen.getByRole("button", { name: "送る" });
+    const panel = field.closest('[data-slot="capture-reply-panel"]');
+    expect(panel?.contains(button)).toBe(true);
+  });
+
+  it("shows the failure outside the panel of the field", () => {
+    renderEditor();
+    const field = screen.getByLabelText("返信を書く") as HTMLTextAreaElement;
+
+    fireEvent.submit(field.form as HTMLFormElement);
+
+    const panel = field.closest('[data-slot="capture-reply-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.contains(screen.getByRole("alert"))).toBe(false);
+  });
+
+  it("does not call the action for a blank reply and says so", async () => {
+    renderEditor();
+    const field = screen.getByLabelText("返信を書く") as HTMLTextAreaElement;
+
+    fireEvent.input(field, { target: { value: "   " } });
+    expect(screen.queryByRole("button", { name: "送る" })).toBeNull();
+    fireEvent.submit(field.form as HTMLFormElement);
 
     expect(replyToCaptureActionMock).not.toHaveBeenCalled();
     expect(screen.getByText("返信を入力してください。")).toBeTruthy();

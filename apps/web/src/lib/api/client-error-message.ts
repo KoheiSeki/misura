@@ -21,6 +21,10 @@ const MESSAGES = {
   notFound: "ページが見つかりません",
   invalidInput: "入力内容を確認して、もう一度お試しください",
   rejected: "操作を完了できませんでした。もう一度お試しください",
+  rateLimited:
+    "操作が続いたため、受け付けを止めています。少し待ってから、もう一度お試しください",
+  conflict:
+    "状態が変わったため、操作できませんでした。画面を読み込み直してください",
   server: "問題が発生しました。もう一度お試しください",
 } as const;
 
@@ -69,6 +73,12 @@ function presentProblem(problem: ApiProblem): ApiClientErrorPresentation {
   }
   if (status === 404) {
     return { message: MESSAGES.notFound, action: "home" };
+  }
+  if (status === 409) {
+    return { message: MESSAGES.conflict, action: "reload" };
+  }
+  if (status === 429) {
+    return { message: MESSAGES.rateLimited };
   }
   if (status >= 500) {
     return {

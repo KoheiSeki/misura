@@ -1,11 +1,15 @@
 import type { ComponentProps, ReactNode } from "react";
-import { CircleAlert, Pencil, Sun } from "lucide-react";
+import { Pencil, Sun } from "lucide-react";
 
 import { BackLink } from "@/components/app/back-link";
 import { NavRow } from "@/components/app/nav-row";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ROUTES } from "@/lib/routes";
+
+import { InlineError, SectionHeading, TEXT_BUTTON } from "./capture-detail-ui";
+import { CaptureReplyForm } from "./capture-reply-form";
+import { CaptureThread, type CaptureThreadMessageView } from "./capture-thread";
 
 type ButtonProps = Omit<ComponentProps<"button">, "children">;
 
@@ -27,6 +31,17 @@ type CaptureDetailEditorViewProps = {
   acceptButtonProps?: ButtonProps;
   undoDoneButtonProps?: ButtonProps;
   clarificationText?: string | null;
+  /**
+   * 聞き返しと返信のやり取り。1 件以上あれば「やり取り」として出し、聞き返し文の段落は
+   * 出さない(同じ文が 2 回出ないため)。
+   */
+  messages?: CaptureThreadMessageView[];
+  /** 返信を待っている聞き返しがあるか。true のときだけ、返信の欄を出す。 */
+  canReply?: boolean;
+  replyFormProps?: Omit<ComponentProps<"form">, "children">;
+  replyPending?: boolean;
+  /** 返信の欄のすぐ下に出す、送れなかった理由。 */
+  replyError?: string;
   scenarioSummary?: string;
   scenarioAccepted?: boolean;
   scenarioDone?: boolean;
@@ -43,47 +58,15 @@ type CaptureDetailEditorViewProps = {
   undoDoneError?: string;
 };
 
-const TEXT_BUTTON =
-  "text-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50";
-
-function InlineError({
-  id,
-  children,
-}: {
-  id?: string;
-  children: ReactNode;
-}): ReactNode {
-  return (
-    <p
-      id={id}
-      role="alert"
-      className="flex items-start gap-2 text-sm leading-6 text-ink"
-    >
-      <CircleAlert
-        size={18}
-        strokeWidth={1.5}
-        aria-hidden="true"
-        className="mt-0.5 shrink-0 text-primary"
-      />
-      {children}
-    </p>
-  );
-}
-
-function SectionHeading({ children }: { children: ReactNode }): ReactNode {
-  return (
-    <h2 className="border-b border-thread pb-2 font-heading text-lg leading-none">
-      {children}
-    </h2>
-  );
-}
-
 /**
- * 記録の詳細の画面。戻る、日時、状態、本文、ピックアップ、反映先、削除の順に並べる。
+ * 記録の詳細の画面。戻る、日時、状態、本文、やり取り、返信の欄、ピックアップ、反映先、
+ * 削除の順に並べる。
  *
  * 本文は、四角い枠を付けずに文として出し、書き換えられる状態のときだけ、右に編集の
  * アイコンを置く。押すと、その場で入力欄になり、「閉じる」と「保存」を出す。
  * 完了した記録は、API が書き換えを許さないので、アイコンを出さない。
+ * やり取りは、話し手と時刻を添えて、古い順に並べる。返信の欄は、やり取りのすぐ下に置き、
+ * 返信を待っている間だけ出す。
  * 削除は、内容のすぐ下に、控えめな文字で置く(確認は、呼び出し側のモーダルが行う)。
  */
 export function CaptureDetailEditorView({
@@ -104,6 +87,11 @@ export function CaptureDetailEditorView({
   acceptButtonProps,
   undoDoneButtonProps,
   clarificationText,
+  messages = [],
+  canReply = false,
+  replyFormProps,
+  replyPending = false,
+  replyError,
   scenarioSummary,
   scenarioAccepted = false,
   scenarioDone = false,
@@ -226,9 +214,20 @@ export function CaptureDetailEditorView({
 
       {message ? <div className="mt-3 text-sm text-dusk">{message}</div> : null}
 
-      {clarificationText ? (
-        <p className="mt-8 text-sm leading-6 text-dusk">{clarificationText}</p>
-      ) : scenarioSummary ? (
+      <CaptureThread
+        messages={messages}
+        clarificationText={clarificationText}
+      />
+
+      {canReply ? (
+        <CaptureReplyForm
+          formProps={replyFormProps}
+          pending={replyPending}
+          error={replyError}
+        />
+      ) : null}
+
+      {scenarioSummary && !clarificationText ? (
         <section className="mt-8">
           <SectionHeading>ピックアップ</SectionHeading>
           <div

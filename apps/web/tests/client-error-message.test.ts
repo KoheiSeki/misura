@@ -141,6 +141,21 @@ describe("presentApiClientError", () => {
   });
 });
 
+describe("presentApiClientError for 409", () => {
+  it("says the state has changed and asks to reload, without a request id", () => {
+    const presentation = presentApiClientError({
+      kind: "problem",
+      problem: problem(409),
+    });
+
+    expect(presentation).toEqual({
+      message:
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
+      action: "reload",
+    });
+  });
+});
+
 describe("presentApiClientError for 429", () => {
   it("asks the user to wait, without a re-login or a reload action", () => {
     const presentation = presentApiClientError({

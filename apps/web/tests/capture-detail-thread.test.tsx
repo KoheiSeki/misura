@@ -5,9 +5,15 @@ import { CaptureDetailEditorView } from "@/features/capture/capture-detail-edito
 
 const base = { defaultValue: "牛乳", timeLabel: "12月28日 00:23" };
 const noop = { type: "button" as const };
+const question = {
+  position: 1,
+  role: "assistant" as const,
+  body: "買いますか。",
+  timeLabel: "00:23",
+};
 const thread = [
-  { position: 1, role: "assistant", body: "買いますか。", timeLabel: "00:23" },
-  { position: 2, role: "user", body: "買う", timeLabel: "00:41" },
+  question,
+  { position: 2, role: "user" as const, body: "買う", timeLabel: "00:41" },
 ];
 
 function render(props: Partial<Parameters<typeof CaptureDetailEditorView>[0]>) {
@@ -52,7 +58,7 @@ describe("CaptureDetailEditorView thread", () => {
       messages: [
         {
           position: 1,
-          role: "user",
+          role: "user" as const,
           body: "<script>alert(1)</script>",
           timeLabel: "00:41",
         },
@@ -81,9 +87,9 @@ describe("CaptureDetailEditorView thread", () => {
 describe("CaptureDetailEditorView reply form", () => {
   const form = { action: () => undefined };
 
-  it("shows a field for the reply with 送る while a question is waiting", () => {
+  it("shows a field for the reply while a question is waiting", () => {
     const html = render({
-      messages: [thread[0]],
+      messages: [question],
       canReply: true,
       replyFormProps: form,
       statusMessage: "聞き返し",
@@ -94,7 +100,8 @@ describe("CaptureDetailEditorView reply form", () => {
     expect(html).toContain('name="body"');
     expect(html).toContain('maxLength="500"');
     expect(html).toContain("返信を書く");
-    expect(html).toContain("送る");
+    // 何も書いていない間は、送るボタンを出さない(記録の入力欄と同じ)
+    expect(html).not.toContain("送る");
   });
 
   it("does not show the reply field unless a question is waiting", () => {
@@ -107,25 +114,30 @@ describe("CaptureDetailEditorView reply form", () => {
 
   it("shows a sending state and disables the button while sending", () => {
     const html = render({
-      messages: [thread[0]],
+      messages: [question],
       canReply: true,
       replyFormProps: form,
       replyPending: true,
     });
 
-    expect(html).toContain("送っています");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>送っています/);
+    const button = html.match(
+      /<button[^>]*aria-label="送っています"[^>]*>/,
+    )?.[0];
+    expect(button).toContain('disabled=""');
   });
 
   it("shows a reply failure as an alert near the field", () => {
     const html = render({
-      messages: [thread[0]],
+      messages: [question],
       canReply: true,
       replyFormProps: form,
-      replyError: "いまは返信できません。記録を開き直してください。",
+      replyError:
+        "状態が変わったため、操作できませんでした。画面を読み込み直してください",
     });
 
     expect(html).toContain('role="alert"');
-    expect(html).toContain("いまは返信できません。記録を開き直してください。");
+    expect(html).toContain(
+      "状態が変わったため、操作できませんでした。画面を読み込み直してください",
+    );
   });
 });
