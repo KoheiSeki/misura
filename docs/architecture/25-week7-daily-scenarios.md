@@ -56,7 +56,6 @@ shopping、reminder、expense なら提案を作る
 | `status` | `proposed` または `accepted` |
 | `title` | 1 文字以上 200 文字以下 |
 | `amount` | 円の整数。支出以外と、金額が取れない支出は null |
-| `remind_text` | 予定の時刻表現。予定以外は null。1 文字以上 200 文字以下 |
 | `policy_version` | `capture-scenario-v1` |
 | `created_at`、`updated_at` | timestamptz |
 
@@ -77,13 +76,13 @@ shopping、reminder、expense なら提案を作る
 
 抽出は LLM に任せない。評価 dataset の 3 文は次で固定する。
 
-| 本文 | title | amount | remind_text |
+| 本文 | title | amount |
 | --- | --- | --- | --- |
-| `牛乳を買う`、`境界の牛乳` | `牛乳` | null | null |
-| `明日の 9 時に起こして` | `起こして` | null | `明日の 9 時` |
-| `ランチ 1200 円` | `ランチ` | 1200 | null |
+| `牛乳を買う`、`境界の牛乳` | `牛乳` | null |
+| `明日の 9 時に起こして` | `起こして` | null | 
+| `ランチ 1200 円` | `ランチ` | 1200 |
 
-dataset に無い高 confidence の本文は、title を trim した本文にし、amount と remind_text は null にする。支出で `円` の直前に整数があるときだけ、その整数を amount にする。
+2026-12-29 に変更: 上の表の特別扱いは無くした。title は、どの本文でも trim した本文。amount と期限は、AI が本文と返信から読み取る。remind_text は、列ごと無くした([49](./49-guide-scenario-dates-and-amounts.md))。
 
 Worker が書いてよい status は `proposed` だけ。`accepted` へ進めるのは確認 API だけ。
 
@@ -91,7 +90,7 @@ Worker が書いてよい status は `proposed` だけ。`accepted` へ進める
 
 一覧の糸と節は変えない。シナリオと聞き返しは詳細だけに出す。
 
-- `completed` かつシナリオがあるとき、title を本文の下に出す。支出で amount があるときは `1,200円` を併記する。予定で `remind_text` があるときはその文字列を併記する
+- `completed` かつシナリオがあるとき、title を本文の下に出す。支出で amount があるときは `1,200円` を併記する。
 - `proposed` のときだけ「追加する」を出す。成功後は `accepted` になり、ボタンを隠して「追加しました」を出す
 - `clarificationText` があるときは、その文字列を詳細に出す。シナリオのボタンは出さない
 - `pending`、`processing`、`failed`、空一覧、取得エラーは Week 4 の文言と polling のまま

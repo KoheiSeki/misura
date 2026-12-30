@@ -63,6 +63,8 @@ Today は `GET /api/v1/captures/today`。`limit` は 1 以上 20 以下で、未
 
 ## 期限の求め方
 
+> 2026-12-29 に変更: この節の決まり(正規表現)は、AI での読み取りに置き換えた。今の決まりは [49](./49-guide-scenario-dates-and-amounts.md) の 5。
+
 `reminder` の本文から次の表現を取り出し、`remind_text` に入れる。dataset の `明日の 9 時に起こして` は従来どおり `明日の 9 時`。
 
 | 部分 | 規則 |

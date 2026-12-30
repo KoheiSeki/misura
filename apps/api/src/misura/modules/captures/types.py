@@ -151,7 +151,6 @@ class CaptureScenario:
         status: proposed か accepted。ユーザーが確認したかを表す。
         title: 画面に出す題。
         amount: 円の整数。支出で金額が取れたときだけ。
-        remind_text: 予定の時刻表現。reminder で取り出せたときだけ。
         policy_version: シナリオを作った policy の版。
         due_at: 期限。UTC の aware な datetime。解釈できなければ None。
         done_at: ユーザーが完了にした時刻。未完了なら None。
@@ -161,7 +160,6 @@ class CaptureScenario:
     status: str
     title: str
     amount: int | None
-    remind_text: str | None
     policy_version: str
     due_at: datetime | None = None
     done_at: datetime | None = None

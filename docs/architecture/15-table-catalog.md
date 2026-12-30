@@ -46,9 +46,9 @@ ER だけでは check、unique、index、権限が追いづらいため、table 
 列を足すときは、次の 2 つで決める。
 
 1. **AI か policy が決めた判定の結果か。** そうなら `captures`。`category`、`route`、`urgency`、`urgency_score`、`confidence`、`clarification_text` と、各 version がこれに当たる。完了の更新で 1 回書いたら、以後は変えない。
-2. **提案の中身か、ユーザーの進捗か。** そうなら `capture_scenarios`。`title`、`amount`、`remind_text`、`due_at`(提案の中身)、`status`、`done_at`(ユーザーの進捗)がこれに当たる。
+2. **提案の中身か、ユーザーの進捗か。** そうなら `capture_scenarios`。`title`、`amount`、`due_at`(提案の中身)、`status`、`done_at`(ユーザーの進捗)がこれに当たる。
 
-`urgency_score` は `captures` で、`due_at` は `capture_scenarios` にある。前者は Jev の判定そのもの、後者は `remind_text` からシナリオの policy が求めた提案の一部だから。
+`urgency_score` は `captures` で、`due_at` は `capture_scenarios` にある。前者は Jev の判定そのもの、後者は、AI が読み取った日時からシナリオの policy が求めた提案の一部だから。
 
 ### 分けている理由
 
@@ -140,9 +140,8 @@ completed の Capture から作った「やること」の提案と、そのユ�
 | `status` | `text` | NO | — | `proposed`(提案)/ `accepted`(ユーザーが確認) |
 | `title` | `text` | NO | — | 画面に出す題。1〜200 文字 |
 | `amount` | `integer` | YES | — | 円の整数。支出で金額が取れたときだけ。0 以上 |
-| `remind_text` | `text` | YES | — | 予定の時刻表現。reminder で取り出せたときだけ。1〜200 文字 |
 | `policy_version` | `text` | NO | — | シナリオの policy の版。`capture-scenario-v1` |
-| `due_at` | `timestamptz` | YES | — | 期限。`remind_text` をユーザーの timezone で直した値。reminder で解釈できたときだけ |
+| `due_at` | `timestamptz` | YES | — | 期限。AI が読み取った日と時刻を、ユーザーの timezone で直した値。reminder で日が決まったときだけ |
 | `done_at` | `timestamptz` | YES | — | ユーザーが完了にした時刻。未完了は null。取り消すと null に戻る |
 | `created_at` | `timestamptz` | NO | `now()` | 作成時刻 |
 | `updated_at` | `timestamptz` | NO | `now()` | 更新時刻 |
@@ -151,7 +150,7 @@ completed の Capture から作った「やること」の提案と、そのユ�
 
 - PK: `capture_id`
 - FK: `capture_id → app.captures(id)` `ON DELETE CASCADE`、`user_id → app.profiles(user_id)` `ON DELETE CASCADE`
-- `ck_capture_scenarios__route`、`ck_capture_scenarios__status`、`ck_capture_scenarios__title`、`ck_capture_scenarios__amount`、`ck_capture_scenarios__remind_text`、`ck_capture_scenarios__policy_version`
+- `ck_capture_scenarios__route`、`ck_capture_scenarios__status`、`ck_capture_scenarios__title`、`ck_capture_scenarios__amount`、`ck_capture_scenarios__policy_version`
 - index: PK のみ。Today は所有者の未完了の行をすべて読むが、件数が小さい間は計測してから足す
 - 権限: `anon` / `authenticated` は不可。`hibi_runtime` は SELECT/INSERT/UPDATE/DELETE
 

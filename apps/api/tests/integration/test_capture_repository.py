@@ -1,6 +1,6 @@
 import hashlib
 from collections.abc import AsyncGenerator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4, uuid7
 
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from misura.ai.classification import CAPTURE_QUESTION_VERSION
 from misura.ai.embedding import CAPTURE_EMBED_DIMENSIONS, CAPTURE_EMBED_VERSION, Embedding
 from misura.ai.fake_embedder import CAPTURE_EMBED_FAKE_MODEL
+from misura.ai.scenario_details import ScenarioDetails
 from misura.core.config import get_settings
 from misura.db.engine import dispose_engine, get_engine
 from misura.modules.captures.constants import (
@@ -495,7 +496,11 @@ async def test_complete_capture_inserts_proposed_scenario(session: AsyncSession)
         .values(status=CAPTURE_STATUS_PROCESSING)
     )
     proposal = propose_capture_scenario(
-        route="reminder", raw_text=capture.raw_text, now=_NOW, timezone="Asia/Tokyo"
+        route="reminder",
+        raw_text=capture.raw_text,
+        details=ScenarioDetails(due_date=date(2026, 11, 11), due_time=time(9, 0)),
+        written_at=_NOW,
+        timezone="Asia/Tokyo",
     )
 
     completed = await _complete_classification(repo, capture, scenario=proposal)
@@ -507,8 +512,7 @@ async def test_complete_capture_inserts_proposed_scenario(session: AsyncSession)
     assert stored is not None
     assert stored.user_id == user_id
     assert stored.status == CAPTURE_SCENARIO_STATUS_PROPOSED
-    assert stored.title == "起こして"
-    assert stored.remind_text == "明日の 9 時"
+    assert stored.title == "明日の 9 時に起こして"
     assert stored.amount is None
 
 
@@ -531,7 +535,11 @@ async def test_complete_capture_does_not_insert_scenario_for_other_generation(
         capture,
         processing_generation=2,
         scenario=propose_capture_scenario(
-            route="shopping", raw_text="牛乳を買う", now=_NOW, timezone="Asia/Tokyo"
+            route="shopping",
+            raw_text="牛乳を買う",
+            details=ScenarioDetails(),
+            written_at=_NOW,
+            timezone="Asia/Tokyo",
         ),
     )
     stored = await session.scalar(
@@ -571,7 +579,11 @@ async def test_complete_capture_saves_urgency_score_and_due_at(session: AsyncSes
     capture = await _create_capture(repo, user_id, raw_text="明日の 9 時に起こして")
     await _mark_processing(session, capture.id)
     proposal = propose_capture_scenario(
-        route="reminder", raw_text=capture.raw_text, now=_NOW, timezone="Asia/Tokyo"
+        route="reminder",
+        raw_text=capture.raw_text,
+        details=ScenarioDetails(due_date=date(2026, 11, 11), due_time=time(9, 0)),
+        written_at=_NOW,
+        timezone="Asia/Tokyo",
     )
 
     completed = await _complete_classification(
@@ -632,7 +644,11 @@ async def _completed_with_scenario(
     capture = await _create_capture(repo, user_id, raw_text=raw_text)
     await _mark_processing(session, capture.id)
     proposal = propose_capture_scenario(
-        route=route, raw_text=raw_text, now=_NOW, timezone="Asia/Tokyo"
+        route=route,
+        raw_text=raw_text,
+        details=ScenarioDetails(due_date=date(2026, 11, 11), due_time=time(9, 0)),
+        written_at=_NOW,
+        timezone="Asia/Tokyo",
     )
     await _complete_classification(repo, capture, scenario=proposal, urgency_score=urgency_score)
     return capture
@@ -1037,7 +1053,6 @@ async def test_list_captures_by_ids_loads_the_scenario_for_the_owner(
             status=CAPTURE_SCENARIO_STATUS_PROPOSED,
             title="牛乳",
             amount=None,
-            remind_text=None,
             policy_version=CAPTURE_SCENARIO_POLICY_VERSION,
         )
     )

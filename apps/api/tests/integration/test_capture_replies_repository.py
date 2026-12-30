@@ -17,7 +17,6 @@ from misura.modules.captures.constants import (
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
 )
-from misura.modules.captures.conversation import ConversationTurn
 from misura.modules.captures.models import CaptureMessageModel, CaptureModel
 from misura.modules.captures.policies import CAPTURE_ROUTE_POLICY_VERSION
 from misura.modules.captures.repository import CaptureRepository
@@ -301,10 +300,12 @@ async def test_the_conversation_for_the_worker_is_the_turns_in_order(
 
     turns = await repo.list_conversation(capture.id)
 
-    assert turns == [
-        ConversationTurn(role="assistant", body="買いますか。"),
-        ConversationTurn(role="user", body="答え"),
+    assert [(turn.role, turn.body) for turn in turns] == [
+        ("assistant", "買いますか。"),
+        ("user", "答え"),
     ]
+    messages = await repo.list_messages(user_id, capture_id=capture.id)
+    assert [turn.created_at for turn in turns] == [m.created_at for m in messages]
 
 
 @pytest.mark.integration

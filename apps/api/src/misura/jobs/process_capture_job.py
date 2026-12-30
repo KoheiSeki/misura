@@ -8,6 +8,7 @@ from misura.ai.embedding import TextEmbedder
 from misura.ai.factory import (
     build_capture_classifier,
     build_clarification_generator,
+    build_scenario_details_extractor,
     build_text_embedder,
 )
 from misura.db.session import session_scope
@@ -98,6 +99,7 @@ async def process_capture_job(
                 classifier=build_capture_classifier(),
                 generator=build_clarification_generator(),
                 embedder=embedder,
+                extractor=build_scenario_details_extractor(),
             )
             analysis = await analyzer.analyze(claimed)
 

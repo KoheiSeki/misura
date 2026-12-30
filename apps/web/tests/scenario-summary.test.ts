@@ -26,15 +26,15 @@ describe("scenarioSummary", () => {
     ).toBe("ランチ 1,200円");
   });
 
-  it("appends reminder text", () => {
+  it("appends the due date with the weekday", () => {
     expect(
       scenarioSummary({
         route: "reminder",
         status: "proposed",
-        title: "起こして",
-        remindText: "明日の 9 時",
+        title: "金曜の10時に歯医者",
         policyVersion: "capture-scenario-v1",
+        dueAt: "2026-11-13T01:00:00Z",
       }),
-    ).toBe("起こして 明日の 9 時");
+    ).toBe("金曜の10時に歯医者 11月13日 金曜日 10:00");
   });
 });

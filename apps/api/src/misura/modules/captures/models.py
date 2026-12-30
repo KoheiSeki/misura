@@ -48,7 +48,6 @@ class CaptureScenarioModel(Base):
     status: Mapped[str] = mapped_column()
     title: Mapped[str] = mapped_column()
     amount: Mapped[int | None] = mapped_column()
-    remind_text: Mapped[str | None] = mapped_column()
     policy_version: Mapped[str] = mapped_column()
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

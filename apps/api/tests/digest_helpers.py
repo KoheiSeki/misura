@@ -202,7 +202,6 @@ def make_capture(capture_id: UUID, due_at: datetime | None) -> Capture:
             status="accepted",
             title=title_of(capture_id),
             amount=None,
-            remind_text=None,
             policy_version="v1",
             due_at=due_at,
         ),

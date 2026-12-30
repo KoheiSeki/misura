@@ -109,6 +109,7 @@ class _Harness:
         monkeypatch.setattr(job_module, "CaptureAnalyzer", FakeAnalyzer)
         monkeypatch.setattr(job_module, "build_capture_classifier", lambda: object())
         monkeypatch.setattr(job_module, "build_clarification_generator", lambda: object())
+        monkeypatch.setattr(job_module, "build_scenario_details_extractor", lambda: object())
         monkeypatch.setattr(job_module, "build_text_embedder", lambda: object())
         monkeypatch.setattr(
             job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)

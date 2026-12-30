@@ -325,7 +325,8 @@ class CaptureRepository:
         DB 接続を持たないので、ここで読んだものだけが、解析器に渡る。Worker は利用者を
         またいで動くので、所有者では絞らない(`get_by_capture_id` と同じ)。
 
-        話し手と本文だけを返す。position と時刻は、AI に渡す文字列に要らないため。
+        話し手、本文、書いた日時を返す。日時は、返信の「明日」を、返信した日から数えるために使う。
+        position は、AI に渡す文字列に要らないので返さない。
 
         Args:
             capture_id: Capture の id。
@@ -335,12 +336,17 @@ class CaptureRepository:
         """
 
         stmt = (
-            select(CaptureMessageModel.role, CaptureMessageModel.body)
+            select(
+                CaptureMessageModel.role, CaptureMessageModel.body, CaptureMessageModel.created_at
+            )
             .where(CaptureMessageModel.capture_id == capture_id)
             .order_by(CaptureMessageModel.position)
         )
         rows = await self._session.execute(stmt)
-        return [ConversationTurn(role=row.role, body=row.body) for row in rows]
+        return [
+            ConversationTurn(role=row.role, body=row.body, created_at=row.created_at)
+            for row in rows
+        ]
 
     async def create_capture(
         self,
@@ -684,7 +690,6 @@ class CaptureRepository:
                     status=scenario.status,
                     title=scenario.title,
                     amount=scenario.amount,
-                    remind_text=scenario.remind_text,
                     policy_version=scenario.policy_version,
                     due_at=scenario.due_at,
                     created_at=func.now(),
@@ -1126,7 +1131,6 @@ def _to_capture(row: CaptureModel, scenario_row: CaptureScenarioModel | None = N
             status=scenario_row.status,
             title=scenario_row.title,
             amount=scenario_row.amount,
-            remind_text=scenario_row.remind_text,
             policy_version=scenario_row.policy_version,
             due_at=scenario_row.due_at,
             done_at=scenario_row.done_at,

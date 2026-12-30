@@ -382,7 +382,7 @@ export type ProtectedResourceResponse = {
  *
  * status が proposed なら提案、accepted ならユーザーが確認済み。doneAt が入って
  * いれば完了済みで、status とは独立している。amount は支出で金額が取れたときだけ、
- * remindText と dueAt は予定で時刻を読み取れたときだけ入る。
+ * dueAt は予定で日が決まったときだけ入る。
  */
 export type ScenarioResponse = {
   /**
@@ -401,10 +401,6 @@ export type ScenarioResponse = {
    * Policyversion
    */
   policyVersion: string;
-  /**
-   * Remindtext
-   */
-  remindText?: string | null;
   /**
    * Route
    */

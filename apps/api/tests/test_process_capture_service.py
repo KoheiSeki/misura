@@ -1,7 +1,7 @@
 import inspect
 from collections.abc import Callable, Collection
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import cast
 from uuid import UUID, uuid4, uuid7
@@ -27,6 +27,7 @@ from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import CAPTURE_EMBED_FAKE_MODEL, FakeTextEmbedder
 from misura.ai.metrics import llm_call_count, reset_llm_call
+from misura.ai.scenario_details import ScenarioDetails
 from misura.ai.tokens import tokenize_text
 from misura.modules.captures.analysis import (
     CaptureAnalysis,
@@ -59,6 +60,7 @@ from misura.modules.captures.types import (
 
 # 2026-11-10 15:00 JST
 NOW = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
+_TOMORROW_AT_NINE = ScenarioDetails(due_date=date(2026, 11, 11), due_time=time(9, 0))
 
 # urgency_score が渡されなかったことを、範囲外で保存しない None と区別する
 _NOT_PASSED = Decimal("-1")
@@ -302,6 +304,7 @@ def _parts(
     *,
     clock: Callable[[], datetime] | None = None,
     tokenize: Tokenizer | None = None,
+    details: ScenarioDetails | None = None,
 ) -> tuple[CaptureService, CaptureAnalyzer]:
     """job と同じ部品の組(DB を使うサービスと、DB を使わない解析器)を作る。"""
 
@@ -322,8 +325,18 @@ def _parts(
         classifier=classifier or FakeCaptureClassifier(),
         generator=generator or FakeClarificationGenerator(),
         embedder=embedder,
+        extractor=StubExtractor(details),
     )
     return service, analyzer
+
+
+class StubExtractor:
+    def __init__(self, details: ScenarioDetails | None = None) -> None:
+        self._details = details or ScenarioDetails()
+
+    async def extract(self, text: str, *, category: str) -> ScenarioDetails:
+        del text, category
+        return self._details
 
 
 class _Pipeline:
@@ -358,9 +371,17 @@ def _service(
     *,
     clock: Callable[[], datetime] | None = None,
     tokenize: Tokenizer | None = None,
+    details: ScenarioDetails | None = None,
 ) -> _Pipeline:
     service, analyzer = _parts(
-        repository, classifier, generator, embedder, profiles, clock=clock, tokenize=tokenize
+        repository,
+        classifier,
+        generator,
+        embedder,
+        profiles,
+        clock=clock,
+        tokenize=tokenize,
+        details=details,
     )
     return _Pipeline(service, analyzer)
 
@@ -421,34 +442,31 @@ async def test_process_capture_does_not_generate_clarification_for_high_confiden
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("raw_text", "route", "title", "amount", "remind_text"),
+    ("raw_text", "route", "amount"),
     [
-        ("牛乳を買う", "shopping", "牛乳", None, None),
-        ("明日の 9 時に起こして", "reminder", "起こして", None, "明日の 9 時"),
-        ("ランチ 1200 円", "expense", "ランチ", 1200, None),
+        ("牛乳を買う", "shopping", None),
+        ("明日の 9 時に起こして", "reminder", None),
+        ("ランチ 1200 円", "expense", 1200),
     ],
 )
 async def test_process_capture_proposes_scenario_for_confirmed_routes(
     raw_text: str,
     route: str,
-    title: str,
     amount: int | None,
-    remind_text: str | None,
 ) -> None:
     reset_llm_call()
     capture = _capture(raw_text=raw_text)
     repository = FakeProcessCaptureRepository(capture)
 
-    await _service(repository).process_capture(capture.id, 1)
+    await _service(repository, details=ScenarioDetails(amount=1200)).process_capture(capture.id, 1)
 
     assert repository.capture is not None
     assert repository.capture.status == CAPTURE_STATUS_COMPLETED
     assert repository.capture.route == route
     assert repository.scenario is not None
     assert repository.scenario.status == CAPTURE_SCENARIO_STATUS_PROPOSED
-    assert repository.scenario.title == title
+    assert repository.scenario.title == raw_text
     assert repository.scenario.amount == amount
-    assert repository.scenario.remind_text == remind_text
     assert llm_call_count() == 0
 
 
@@ -753,8 +771,8 @@ async def test_claim_capture_reads_nothing_more_when_the_claim_is_lost() -> None
 async def test_claim_capture_puts_the_conversation_in_the_input_in_order() -> None:
     capture = _capture(raw_text="牛乳")
     turns = [
-        ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body="買いますか。"),
-        ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body="買い物に入れて"),
+        ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body="買いますか。", created_at=NOW),
+        ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body="買い物に入れて", created_at=NOW),
     ]
     repository = FakeProcessCaptureRepository(capture, conversation=turns)
     service, _ = _parts(repository)
@@ -772,7 +790,7 @@ def test_the_analyzer_does_not_depend_on_the_database() -> None:
     parameters = set(inspect.signature(CaptureAnalyzer.__init__).parameters)
 
     assert not parameters & {"session", "repository", "profiles"}
-    assert {"classifier", "generator", "embedder"} <= parameters
+    assert {"classifier", "generator", "embedder", "extractor"} <= parameters
 
 
 @pytest.mark.asyncio
@@ -781,6 +799,7 @@ async def test_the_analyzer_returns_the_analysis_for_the_input() -> None:
         classifier=RecordingClassifier(),
         generator=FakeClarificationGenerator(),
         embedder=FakeTextEmbedder(),
+        extractor=StubExtractor(_TOMORROW_AT_NINE),
     )
 
     analysis = await analyzer.analyze(_input())
@@ -800,6 +819,7 @@ async def test_the_analyzer_skips_the_embedding_when_the_content_already_has_one
         classifier=RecordingClassifier(),
         generator=FakeClarificationGenerator(),
         embedder=embedder,
+        extractor=StubExtractor(),
     )
 
     analysis = await analyzer.analyze(_input(has_same_content_embedding=True))
@@ -814,6 +834,7 @@ async def test_the_analyzer_uses_the_timezone_of_the_input_for_a_reminder() -> N
         classifier=FakeCaptureClassifier(),
         generator=FakeClarificationGenerator(),
         embedder=FakeTextEmbedder(),
+        extractor=StubExtractor(_TOMORROW_AT_NINE),
     )
 
     analysis = await analyzer.analyze(
@@ -823,24 +844,6 @@ async def test_the_analyzer_uses_the_timezone_of_the_input_for_a_reminder() -> N
     assert analysis.route == "reminder"
     assert analysis.scenario is not None
     assert analysis.scenario.due_at == datetime(2026, 11, 11, 0, 0, tzinfo=UTC)
-
-
-@pytest.mark.asyncio
-async def test_the_analyzer_counts_the_days_from_when_the_capture_was_written() -> None:
-    # 記録した 3 日後に処理し直しても(返信、やり直し)、「明日」は記録した日の翌日のまま
-    analyzer = CaptureAnalyzer(
-        classifier=FakeCaptureClassifier(),
-        generator=FakeClarificationGenerator(),
-        embedder=FakeTextEmbedder(),
-    )
-    written_at = datetime(2020, 3, 1, 6, 0, tzinfo=UTC)
-
-    analysis = await analyzer.analyze(
-        _input(raw_text="明日の 9 時に起こして", created_at=written_at)
-    )
-
-    assert analysis.scenario is not None
-    assert analysis.scenario.due_at == datetime(2020, 3, 2, 0, 0, tzinfo=UTC)
 
 
 @pytest.mark.asyncio
@@ -917,7 +920,11 @@ async def test_release_for_retry_does_not_touch_a_row_it_does_not_own(
 
 def _proposal() -> ScenarioProposal:
     proposal = propose_capture_scenario(
-        route="reminder", raw_text="明日の 9 時に起こして", now=NOW, timezone="Asia/Tokyo"
+        route="reminder",
+        raw_text="明日の 9 時に起こして",
+        details=_TOMORROW_AT_NINE,
+        written_at=NOW,
+        timezone="Asia/Tokyo",
     )
     assert proposal is not None
     return proposal
@@ -1035,14 +1042,15 @@ async def test_reminder_saves_due_at_and_urgency_score() -> None:
     repository = FakeProcessCaptureRepository(capture)
     profiles = FakeProfileRepository("Asia/Tokyo")
 
-    await _service(repository, profiles=profiles).process_capture(capture.id, 1)
+    await _service(repository, profiles=profiles, details=_TOMORROW_AT_NINE).process_capture(
+        capture.id, 1
+    )
 
     assert repository.capture is not None
     assert repository.capture.route == "reminder"
     assert profiles.lookups == [capture.user_id]
     assert repository.urgency_scores == [Decimal("0.50")]
     assert repository.scenario is not None
-    assert repository.scenario.remind_text == "明日の 9 時"
     assert repository.scenario.due_at == datetime(2026, 11, 11, 0, 0, tzinfo=UTC)
 
 

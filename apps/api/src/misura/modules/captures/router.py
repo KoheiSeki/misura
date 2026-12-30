@@ -563,7 +563,6 @@ def _to_scenario_response(scenario: CaptureScenario | None) -> ScenarioResponse 
         status=scenario.status,
         title=scenario.title,
         amount=scenario.amount,
-        remind_text=scenario.remind_text,
         policy_version=scenario.policy_version,
         due_at=scenario.due_at,
         done_at=scenario.done_at,

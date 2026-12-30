@@ -10,14 +10,22 @@ from misura.ai.classification import (
     normalize_clarification_text,
 )
 from misura.ai.embedding import Embedding, TextEmbedder
-from misura.modules.captures.constants import CAPTURE_ROUTE_CLARIFY
+from misura.ai.scenario_details import ScenarioDetails, ScenarioDetailsExtractor
+from misura.modules.captures.constants import (
+    CAPTURE_ROUTE_CLARIFY,
+    CAPTURE_ROUTE_EXPENSE,
+    CAPTURE_ROUTE_REMINDER,
+)
 from misura.modules.captures.conversation import (
     ConversationTurn,
     build_conversation_text,
+    build_scenario_details_text,
     can_ask_again,
 )
 from misura.modules.captures.policies import (
+    SCENARIO_DETAILS_QUESTIONS,
     ScenarioProposal,
+    asked_details_route,
     decide_capture_route,
     normalize_classification,
     normalize_urgency_score,
@@ -100,6 +108,7 @@ class CaptureAnalyzer:
         classifier: CaptureClassifier,
         generator: ClarificationGenerator,
         embedder: TextEmbedder,
+        extractor: ScenarioDetailsExtractor,
     ) -> None:
         """解析に使う AI の部品を受け取る。
 
@@ -107,19 +116,28 @@ class CaptureAnalyzer:
             classifier: 本文を分類する部品。
             generator: 確認質問の文を作る部品。
             embedder: 本文の embedding を作る部品。
+            extractor: 予定の日時と、支出の金額を読み取る部品。
         """
 
         self._classifier = classifier
         self._generator = generator
         self._embedder = embedder
+        self._extractor = extractor
 
     async def analyze(self, capture_input: CaptureProcessingInput) -> CaptureAnalysis:
         """本文とやり取りを分類し、route に応じた確認質問、シナリオ、embedding を作る。
 
         分類と確認質問は、本文に、聞き返しと返信を足した文字列(`build_conversation_text`)を
-        読む。やり取りが無いときは、本文のまま。シナリオと embedding は、元の本文だけから作る。
-        シナリオの題が、やり取りの見出しを含まないようにし、embedding と検索を、本文のままに
-        するため。
+        読む。やり取りが無いときは、本文のまま。シナリオの題と embedding は、元の本文だけから
+        作る。題が、やり取りの見出しを含まないようにし、embedding と検索を、本文のままにするため。
+
+        route が reminder か expense のときだけ、日時か金額を、本文と返信から AI で読み取る。
+        必要な値が書かれていなければ、route を clarify に変え、決まった文で聞き返す。category は
+        変えない。シナリオは、返信を受けて分類し直したときに作る。すでに 3 回聞いていれば、
+        聞き返さず、値の無いシナリオを作る。
+
+        この文への返信のあとで、分類の確信が足りないときは、聞いていた種類のまま進める。
+        「未定」のような短い返信で、種類をもう一度聞かないため。確信があれば、その種類に変える。
 
         分類の結果は、保存する前に正規化する。確認質問は、route が clarify で、さらに
         聞き返せるとき(`can_ask_again`。聞き返しは 3 回まで)だけ作る。3 回聞いても
@@ -153,18 +171,36 @@ class CaptureAnalyzer:
             category=normalized_classification.category,
             confidence=normalized_classification.confidence,
         )
+        category = normalized_classification.category
+        if route == CAPTURE_ROUTE_CLARIFY:
+            asked_route = asked_details_route(capture_input.conversation)
+            if asked_route is not None:
+                category = route = asked_route
         clarification_text: str | None = None
         if route == CAPTURE_ROUTE_CLARIFY and can_ask_again(capture_input.conversation):
             generated = await self._generator.generate_clarification(
                 conversation_text,
-                category=normalized_classification.category,
+                category=category,
             )
             clarification_text = normalize_clarification_text(generated)
+        details = ScenarioDetails()
+        if route in (CAPTURE_ROUTE_REMINDER, CAPTURE_ROUTE_EXPENSE):
+            text = build_scenario_details_text(
+                capture_input.raw_text,
+                capture_input.conversation,
+                created_at=capture_input.created_at,
+                timezone=capture_input.timezone,
+            )
+            details = await self._extractor.extract(text, category=route)
+            if details.should_ask and can_ask_again(capture_input.conversation):
+                clarification_text = SCENARIO_DETAILS_QUESTIONS[route]
+                route = CAPTURE_ROUTE_CLARIFY
 
         scenario = propose_capture_scenario(
             route=route,
             raw_text=capture_input.raw_text,
-            now=capture_input.created_at,
+            details=details,
+            written_at=capture_input.created_at,
             timezone=capture_input.timezone,
         )
 
@@ -172,7 +208,7 @@ class CaptureAnalyzer:
         if capture_input.raw_text.strip() and not capture_input.has_same_content_embedding:
             embedding = await self._embedder.embed_text(capture_input.raw_text)
         return CaptureAnalysis(
-            category=normalized_classification.category,
+            category=category,
             route=route,
             urgency_score=urgency_score,
             confidence=normalized_classification.confidence,
