@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ReactNode, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
+import { callAction } from "@/lib/api/call-action";
 import { formatJstDueLabel } from "@/lib/date-time";
 
 import { retryDigestReportAction } from "./actions";
@@ -74,7 +75,7 @@ export function DigestReportCard({
 
     setRetryError(null);
     startTransition(async () => {
-      const result = await retryDigestReportAction(report.id);
+      const result = await callAction(() => retryDigestReportAction(report.id));
       if (result.status === "error") {
         setRetryError(result.message);
         return;

@@ -3,6 +3,7 @@
 import { useCallback, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
+import { callAction } from "@/lib/api/call-action";
 
 import { listCapturesAction } from "./actions";
 import { CaptureList, type CaptureListItemView } from "./capture-list";
@@ -60,7 +61,7 @@ export function CaptureListPager({
     setError(null);
 
     startTransition(async () => {
-      const result = await listCapturesAction(nextCursor);
+      const result = await callAction(() => listCapturesAction(nextCursor));
       if (result.status === "error") {
         setError(result.message);
         return;

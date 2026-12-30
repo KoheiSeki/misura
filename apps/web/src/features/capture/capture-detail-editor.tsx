@@ -5,9 +5,9 @@ import type {
   CaptureResponse,
   ScenarioResponse,
 } from "@misura/api-client";
-import { unstable_rethrow } from "next/navigation";
 import {
   type FormEvent,
+  startTransition,
   useActionState,
   useCallback,
   useState,
@@ -15,7 +15,7 @@ import {
 } from "react";
 
 import { ConfirmDialog } from "@/components/app/confirm-dialog";
-import { presentApiClientError } from "@/lib/api/client-error-message";
+import { callAction } from "@/lib/api/call-action";
 import { formatJstTime } from "@/lib/date-time";
 
 import {
@@ -29,7 +29,6 @@ import {
 } from "./actions";
 import {
   initialUpdateCaptureActionState,
-  type ReplyToCaptureActionState,
   type UpdateCaptureActionState,
 } from "./capture-action-state";
 import { CaptureDetailEditorView } from "./capture-detail-editor-view";
@@ -75,7 +74,9 @@ export function CaptureDetailEditor({
       previous: UpdateCaptureActionState,
       formData: FormData,
     ): Promise<UpdateCaptureActionState> => {
-      const next = await updateCaptureAction(captureId, previous, formData);
+      const next = await callAction(() =>
+        updateCaptureAction(captureId, previous, formData),
+      );
       // 保存できたら、入力欄を閉じる。失敗したときは、開いたままにして、入力を残す
       if (next.status === "success") {
         setEditing(false);
@@ -142,11 +143,19 @@ export function CaptureDetailEditor({
   const canReply = showClarification;
   const visibleScenario = completed && !showClarification ? scenario : null;
 
+  // form の action に渡すと、失敗しても、送ったあとに React が欄を元に戻し、書いた内容が
+  // 消える。それを避けるため、onSubmit から送る
+  function handleUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    startTransition(() => formAction(formData));
+  }
+
   function handleDelete() {
     setConfirmingDelete(false);
     setDeleteError(undefined);
     startDeleteTransition(async () => {
-      const result = await deleteCaptureAction(captureId);
+      const result = await callAction(() => deleteCaptureAction(captureId));
       if (result.status === "error") {
         setDeleteError(result.message);
       }
@@ -156,7 +165,9 @@ export function CaptureDetailEditor({
   function handleAccept() {
     setAcceptError(undefined);
     startAcceptTransition(async () => {
-      const result = await acceptCaptureScenarioAction(captureId);
+      const result = await callAction(() =>
+        acceptCaptureScenarioAction(captureId),
+      );
       if (result.status === "error") {
         setAcceptError(result.message);
         return;
@@ -170,7 +181,9 @@ export function CaptureDetailEditor({
   function handleUndoDone() {
     setUndoDoneError(undefined);
     startUndoDoneTransition(async () => {
-      const result = await unmarkScenarioDoneAction(captureId);
+      const result = await callAction(() =>
+        unmarkScenarioDoneAction(captureId),
+      );
       if (result.status === "error") {
         setUndoDoneError(result.message);
         return;
@@ -190,19 +203,9 @@ export function CaptureDetailEditor({
     }
     setReplyError(undefined);
     startReplyTransition(async () => {
-      let result: ReplyToCaptureActionState;
-      try {
-        result = await replyToCaptureAction(captureId, body);
-      } catch (error) {
-        // 未認証のときの、ログインへの redirect も例外で届くので、それは Next に渡す
-        unstable_rethrow(error);
-        // 通信が切れたとき。受け止めないと、画面全体がエラーになり、書いた返信が消える
-        setReplyError(
-          presentApiClientError({ kind: "network", message: String(error) })
-            ?.message,
-        );
-        return;
-      }
+      const result = await callAction(() =>
+        replyToCaptureAction(captureId, body),
+      );
       if (result.status === "error") {
         // 欄と入力は残す。書き直して、送り直せるように
         setReplyError(result.message);
@@ -221,7 +224,7 @@ export function CaptureDetailEditor({
   function handleRetry() {
     setRetryError(undefined);
     startRetryTransition(async () => {
-      const result = await retryCaptureAction(captureId);
+      const result = await callAction(() => retryCaptureAction(captureId));
       if (result.status === "error") {
         setRetryError(result.message);
         return;
@@ -283,7 +286,7 @@ export function CaptureDetailEditor({
         editButtonProps={{ onClick: () => setEditing(true) }}
         closeEditButtonProps={{ onClick: () => setEditing(false) }}
         updatePending={pending}
-        updateFormProps={{ action: formAction }}
+        updateFormProps={{ onSubmit: handleUpdate }}
         deletePending={deletePending}
         deleteButtonProps={{ onClick: () => setConfirmingDelete(true) }}
       />

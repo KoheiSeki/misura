@@ -85,4 +85,26 @@ describe("CaptureComposer message", () => {
       screen.getByText("問題が発生しました。もう一度お試しください"),
     ).toBeTruthy();
   });
+
+  it("keeps the text after a failure and empties the field after a success", async () => {
+    createCaptureActionMock.mockResolvedValueOnce({
+      status: "error",
+      message: "問題が発生しました。もう一度お試しください",
+    });
+    createCaptureActionMock.mockImplementation(async () => saved());
+    render(<CaptureComposer />);
+    const field = screen.getByPlaceholderText(
+      "何を残しますか",
+    ) as HTMLTextAreaElement;
+
+    await submit("牛乳");
+    expect(field.value).toBe("牛乳");
+
+    fireEvent.click(screen.getByRole("button", { name: "記録する" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(field.value).toBe("");
+    expect(screen.queryByRole("button", { name: "記録する" })).toBeNull();
+  });
 });
