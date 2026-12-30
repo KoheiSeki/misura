@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 EVALS_DIR = REPO_ROOT / "docs" / "ai" / "evals"
 REPORTS_DIR = REPO_ROOT / "docs" / "ai" / "reports"
 
-CLASSIFICATION_DATASET = EVALS_DIR / "capture-classification-v1.jsonl"
+CLASSIFICATION_DATASET = EVALS_DIR / "capture-classification-v2.jsonl"
 SEARCH_CORPUS = EVALS_DIR / "capture-search-corpus-v1.jsonl"
 SEARCH_QUERIES = EVALS_DIR / "capture-search-queries-v1.jsonl"
 

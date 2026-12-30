@@ -289,6 +289,9 @@ _CLASSIFICATION_TAGS = frozenset(
         "notation",
         "mixed",
         "ambiguous",
+        "undated-plan",
+        "place-only",
+        "plan-word",
         DISPUTED_TAG,
     }
 )

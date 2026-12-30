@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal, Protocol, get_args
 
-CAPTURE_QUESTION_VERSION = "capture-classify-v1"
+CAPTURE_QUESTION_VERSION = "capture-classify-v2"
 
 # 分類器が返してよい category。分類器の出力の約束なので、ai と modules の両方から使えるよう、
 # ここに置く。値を足すときは、個別の定数と CaptureCategory を一緒に変える
@@ -20,7 +20,11 @@ CAPTURE_CATEGORIES: frozenset[str] = frozenset(CAPTURE_CATEGORY_ORDER)
 # 答えを引き出すためのものなので、2 つの意味がずれないよう、1 か所に置く
 CAPTURE_CATEGORY_CRITERIA: dict[str, str] = {
     CAPTURE_CATEGORY_SHOPPING: "買う、注文する、在庫を補う",
-    CAPTURE_CATEGORY_REMINDER: "時刻や日付を伴う予定、想起",
+    CAPTURE_CATEGORY_REMINDER: (
+        "時刻や日付を伴う予定、想起。通院、受診、面談、会議、行事、点検、締め切りなど、"
+        "日時を決めて行うことは、日時が書かれていなくても含む。"
+        "「歯医者」のように、行き先だけのものも含む"
+    ),
     CAPTURE_CATEGORY_EXPENSE: "金額を伴う支出の記録",
     CAPTURE_CATEGORY_NOTE: "後で読む、保管する情報",
     CAPTURE_CATEGORY_CHAT: "会話、感想、上のどれにも決まらない雑談",
