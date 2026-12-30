@@ -55,14 +55,13 @@ class ScenarioResponse(ApiModel):
 
     status が proposed なら提案、accepted ならユーザーが確認済み。doneAt が入って
     いれば完了済みで、status とは独立している。amount は支出で金額が取れたときだけ、
-    remindText と dueAt は予定で時刻を読み取れたときだけ入る。
+    dueAt は予定で日が決まったときだけ入る。
     """
 
     route: str
     status: str
     title: str
     amount: int | None = None
-    remind_text: str | None = None
     policy_version: str
     due_at: datetime | None = None
     done_at: datetime | None = None

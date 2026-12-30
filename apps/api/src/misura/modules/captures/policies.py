@@ -1,4 +1,4 @@
-import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
@@ -9,26 +9,29 @@ from misura.ai.classification import (
     CAPTURE_QUESTION_VERSION,
     Classification,
 )
+from misura.ai.scenario_details import ScenarioDetails
 from misura.modules.captures.constants import (
+    CAPTURE_MESSAGE_ROLE_ASSISTANT,
     CAPTURE_ROUTE_CLARIFY,
     CAPTURE_ROUTE_EXPENSE,
     CAPTURE_ROUTE_REMINDER,
-    CAPTURE_ROUTE_SHOPPING,
     CAPTURE_SCENARIO_ROUTES,
     CAPTURE_SCENARIO_STATUS_PROPOSED,
 )
-from misura.modules.captures.due import extract_remind_text, parse_due_at
+from misura.modules.captures.conversation import ConversationTurn
+from misura.modules.captures.due import resolve_due_at
 
 # 閾値と版は、ルールを変えたら一緒に変える値なので、ルールの隣に置く
 CAPTURE_ROUTE_CONFIDENCE_THRESHOLD = Decimal("0.70")
 CAPTURE_ROUTE_POLICY_VERSION = "capture-route-v1"
 CAPTURE_SCENARIO_POLICY_VERSION = "capture-scenario-v1"
 
-_EXACT_SCENARIOS: dict[tuple[str, str], tuple[str, int | None, str | None]] = {
-    (CAPTURE_ROUTE_SHOPPING, "牛乳を買う"): ("牛乳", None, None),
-    (CAPTURE_ROUTE_SHOPPING, "境界の牛乳"): ("牛乳", None, None),
-    (CAPTURE_ROUTE_REMINDER, "明日の 9 時に起こして"): ("起こして", None, "明日の 9 時"),
-    (CAPTURE_ROUTE_EXPENSE, "ランチ 1200 円"): ("ランチ", 1200, None),
+
+# 種類が決まったあとに、足りない値を聞く文。聞くことが決まっているので、AI では作らない。
+# 答えられないときや、種類が違うときの返し方も書く。同じことを、聞き続けないため
+SCENARIO_DETAILS_QUESTIONS: dict[str, str] = {
+    CAPTURE_ROUTE_REMINDER: "いつの予定ですか。決まっていなければ「未定」と返してください。",
+    CAPTURE_ROUTE_EXPENSE: "金額はいくらですか。支出の記録でなければ「メモ」と返してください。",
 }
 
 
@@ -41,7 +44,6 @@ class ScenarioProposal:
         status: 保存時は常に proposed。accepted にできるのは確認 API だけ。
         title: 画面に出すシナリオの題。
         amount: 円の整数。支出で金額が取れたときだけ。
-        remind_text: 予定の時刻表現。reminder で取り出せたときだけ。
         policy_version: シナリオを作った policy の版。
         due_at: 期限。UTC の aware な datetime。reminder で解釈できたときだけ。
     """
@@ -50,7 +52,6 @@ class ScenarioProposal:
     status: str
     title: str
     amount: int | None
-    remind_text: str | None
     policy_version: str
     due_at: datetime | None = None
 
@@ -103,18 +104,23 @@ def normalize_classification(classification: Classification) -> Classification:
 
 
 def propose_capture_scenario(
-    *, route: str, raw_text: str, now: datetime, timezone: str
+    *,
+    route: str,
+    raw_text: str,
+    details: ScenarioDetails,
+    written_at: datetime,
+    timezone: str,
 ) -> ScenarioProposal | None:
     """route が実行できるものなら、シナリオの提案を作る。
 
-    shopping、reminder、expense だけが対象で、LLM は使わない。dataset にある本文は
-    決まった値を優先し、それ以外は本文を trim した値を題にする。金額は expense、
-    時刻の表現と期限は reminder のときだけ求める。
+    shopping、reminder、expense だけが対象。題は、本文を trim した値にする。返信の内容は、
+    題に入れない。金額は expense、期限は reminder のときだけ入れる。
 
     Args:
         route: 確定した route。
         raw_text: Capture の本文。
-        now: 日を数え始める時点。aware な datetime。期限の計算にだけ使う。
+        details: AI が読み取った日時と金額。読み取っていなければ、空の値。
+        written_at: 本文を記録した日時。aware な datetime。これより前の日は、期限にしない。
         timezone: ユーザーの IANA 名。期限の計算にだけ使う。
 
     Returns:
@@ -124,17 +130,16 @@ def propose_capture_scenario(
     if route not in CAPTURE_SCENARIO_ROUTES:
         return None
 
-    title, amount, remind_text = _EXACT_SCENARIOS.get(
-        (route, raw_text),
-        (raw_text.strip(), _expense_amount(route, raw_text), _remind_text(route, raw_text)),
+    title, amount, due_at = (
+        raw_text.strip(),
+        _expense_amount(route, details),
+        _due_at(route=route, details=details, written_at=written_at, timezone=timezone),
     )
-    due_at = parse_due_at(remind_text, now=now, timezone=timezone) if remind_text else None
     return ScenarioProposal(
         route=route,
         status=CAPTURE_SCENARIO_STATUS_PROPOSED,
         title=title,
         amount=amount,
-        remind_text=remind_text,
         policy_version=CAPTURE_SCENARIO_POLICY_VERSION,
         due_at=due_at,
     )
@@ -160,36 +165,73 @@ def normalize_urgency_score(score: float) -> Decimal | None:
     return Decimal(str(score)).quantize(Decimal("0.01"))
 
 
-def _expense_amount(route: str, raw_text: str) -> int | None:
-    """expense の本文から、円の直前にある整数を金額として取り出す。
+def asked_details_route(turns: Sequence[ConversationTurn]) -> str | None:
+    """直前の聞き返しが、日時か金額を聞く文なら、聞いていた route を返す。
+
+    「未定」のような短い返信は、分類の確信が下がる。種類は決まっていたので、もう一度
+    聞かずに済むように、質問の文から元の種類を求める。
 
     Args:
-        route: 確定した route。expense 以外は金額を取らない。
-        raw_text: Capture の本文。
+        turns: これまでのやり取り。古い順。空でもよい。
 
     Returns:
-        金額。expense でない、または `N円` の形が無ければ None。
+        reminder か expense。直前の聞き返しが、ほかの文なら None。
+    """
+
+    questions = [turn.body for turn in turns if turn.role == CAPTURE_MESSAGE_ROLE_ASSISTANT]
+    if not questions:
+        return None
+
+    for route, question in SCENARIO_DETAILS_QUESTIONS.items():
+        if questions[-1] == question:
+            return route
+    return None
+
+
+def _expense_amount(
+    route: str,
+    details: ScenarioDetails,
+) -> int | None:
+    """expense のときだけ、読み取った金額を返す。
+
+    AI が余計な項目を返しても、ほかの種類のシナリオに、金額が混ざらないようにするため。
+
+    Args:
+        route: 確定した route。
+        details: AI が読み取った値。
+
+    Returns:
+        円の整数。expense でない、または読み取れていなければ None。
     """
 
     if route != CAPTURE_ROUTE_EXPENSE:
         return None
-    matched = re.search(r"(\d+)\s*円", raw_text)
-    if matched is None:
-        return None
-    return int(matched.group(1))
+    return details.amount
 
 
-def _remind_text(route: str, raw_text: str) -> str | None:
-    """reminder の本文から、時刻の表現を取り出す。
+def _due_at(
+    *,
+    route: str,
+    details: ScenarioDetails,
+    written_at: datetime,
+    timezone: str,
+) -> datetime | None:
+    """reminder のときだけ、読み取った日時から期限を求める。
+
+    AI が余計な項目を返しても、ほかの種類のシナリオに、期限が混ざらないようにするため。
 
     Args:
-        route: 確定した route。reminder 以外は期限を持たない。
-        raw_text: Capture の本文。
+        route: 確定した route。
+        details: AI が読み取った値。
+        written_at: 本文を記録した日時。aware な datetime。
+        timezone: ユーザーの IANA 名。
 
     Returns:
-        時刻の表現。reminder でない、または表現が無ければ None。
+        期限。UTC の aware な datetime。reminder でない、または日が決まらなければ None。
     """
 
     if route != CAPTURE_ROUTE_REMINDER:
         return None
-    return extract_remind_text(raw_text)
+    return resolve_due_at(
+        details.due_date, details.due_time, written_at=written_at, timezone=timezone
+    )

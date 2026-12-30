@@ -4,11 +4,14 @@ from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import FakeTextEmbedder
 from misura.ai.fake_review_summary import FakeReviewSummarizer
+from misura.ai.fake_scenario_details import FakeScenarioDetailsExtractor
 from misura.ai.jev_classifier import JevCaptureClassifier
 from misura.ai.llm_clarification import LlmClarificationGenerator
 from misura.ai.llm_review_summary import LlmReviewSummarizer
+from misura.ai.llm_scenario_details import LlmScenarioDetailsExtractor
 from misura.ai.provider_embedder import ProviderTextEmbedder
 from misura.ai.review_summary import ReviewSummarizer
+from misura.ai.scenario_details import ScenarioDetailsExtractor
 from misura.core.config import get_settings
 
 
@@ -70,3 +73,18 @@ def build_review_summarizer() -> ReviewSummarizer:
     if get_settings().open_ai_api_key.get_secret_value().strip():
         return LlmReviewSummarizer()
     return FakeReviewSummarizer()
+
+
+def build_scenario_details_extractor() -> ScenarioDetailsExtractor:
+    """予定の日時と支出の金額を読み取る部品を、設定に応じて作る。
+
+    聞き返しの生成と同じ、OpenAI の API キーを見る。キーが無い環境でも、記録の処理が
+    最後まで動くように、fake に切り替える。
+
+    Returns:
+        API キーがあれば LLM の部品。空か、空白だけなら、何も読み取らない fake。
+    """
+
+    if get_settings().open_ai_api_key.get_secret_value().strip():
+        return LlmScenarioDetailsExtractor()
+    return FakeScenarioDetailsExtractor()

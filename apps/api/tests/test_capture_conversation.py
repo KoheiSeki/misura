@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 
 from misura.modules.captures.constants import (
@@ -9,16 +11,20 @@ from misura.modules.captures.conversation import (
     MAX_REPLY_LENGTH,
     ConversationTurn,
     build_conversation_text,
+    build_scenario_details_text,
     can_ask_again,
 )
 
+# 2026-11-10(火)15:00 JST
+_AT = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
+
 
 def _question(body: str = "いつ買いますか") -> ConversationTurn:
-    return ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body=body)
+    return ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body=body, created_at=_AT)
 
 
-def _reply(body: str = "明日") -> ConversationTurn:
-    return ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body=body)
+def _reply(body: str = "明日", *, at: datetime = _AT) -> ConversationTurn:
+    return ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body=body, created_at=at)
 
 
 def test_roles_are_assistant_and_user() -> None:
@@ -76,3 +82,32 @@ def test_can_ask_again_counts_only_the_questions(
     turns: tuple[ConversationTurn, ...], expected: bool
 ) -> None:
     assert can_ask_again(turns) is expected
+
+
+def test_the_details_text_has_the_written_time_and_a_calendar() -> None:
+    text = build_scenario_details_text("歯医者", (), created_at=_AT, timezone="Asia/Tokyo")
+
+    lines = text.splitlines()
+    assert lines[:2] == ["日付の一覧:", "2026-11-10 火"]
+    assert lines[-2:] == ["2026-11-30 月", "本文(2026-11-10 火 15:00): 歯医者"]
+    assert len(lines) == 23
+
+
+def test_the_details_text_dates_each_reply_in_the_user_timezone() -> None:
+    # UTC では 11/11 20:00 だが、JST では 11/12 05:00
+    replied_at = datetime(2026, 11, 11, 20, 0, tzinfo=UTC)
+    turns = (_question("いつですか"), _reply("明日の10時", at=replied_at))
+
+    lines = build_scenario_details_text(
+        "歯医者", turns, created_at=_AT, timezone="Asia/Tokyo"
+    ).splitlines()
+
+    assert lines[-3:] == [
+        "本文(2026-11-10 火 15:00): 歯医者",
+        "聞き返し: いつですか",
+        "返信(2026-11-12 木 05:00): 明日の10時",
+    ]
+    # 本文を書いた日からの分も、残っている
+    assert lines[1] == "2026-11-10 火"
+    assert lines[-4] == "2026-12-02 水"
+    assert len(lines) == len(set(lines))

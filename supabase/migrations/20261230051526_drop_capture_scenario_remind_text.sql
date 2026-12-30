@@ -1,0 +1,1 @@
+alter table app.capture_scenarios drop column remind_text;

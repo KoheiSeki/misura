@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -213,11 +214,12 @@ async def test_sdk_client_sends_the_conversation_with_each_label_once(
 ) -> None:
     fake = FakeAsyncOpenAI(result='{"question":"メモとして残しますか"}')
     monkeypatch.setattr("misura.ai.llm_clarification.AsyncOpenAI", lambda **kwargs: fake)
+    at = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
     text = build_conversation_text(
         "牛乳",
         [
-            ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body="買いますか"),
-            ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body="買う"),
+            ConversationTurn(role=CAPTURE_MESSAGE_ROLE_ASSISTANT, body="買いますか", created_at=at),
+            ConversationTurn(role=CAPTURE_MESSAGE_ROLE_USER, body="買う", created_at=at),
         ],
     )
 

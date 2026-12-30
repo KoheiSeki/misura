@@ -30,7 +30,6 @@ const reminder = {
     route: "reminder",
     status: "proposed",
     title: "起こして",
-    remindText: "明日の 9 時",
     policyVersion: "capture-scenario-v1",
     dueAt: "2026-11-11T00:00:00Z",
     doneAt: null,

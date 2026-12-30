@@ -1,58 +1,46 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 
 import pytest
 
-from misura.modules.captures.due import extract_remind_text, parse_due_at
+from misura.modules.captures.due import resolve_due_at
 
 # 2026-11-10 15:00 JST
-NOW = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
+WRITTEN_AT = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
 JST = "Asia/Tokyo"
 
 
 @pytest.mark.parametrize(
-    ("raw_text", "expected"),
+    ("due_date", "due_time", "expected"),
     [
-        ("明日の 9 時に起こして", "明日の 9 時"),
-        ("午後3時に会議", "午後3時"),
-        ("明日までに提出", "明日"),
-        ("今日の 9 時 30 分に電話", "今日の 9 時 30 分"),
-        ("牛乳を買う", None),
-        ("3時間かかる", None),
+        (date(2026, 11, 13), time(10, 0), datetime(2026, 11, 13, 1, 0, tzinfo=UTC)),
+        (date(2026, 11, 13), None, datetime(2026, 11, 13, 14, 59, tzinfo=UTC)),
+        (date(2026, 11, 13), time(0, 0), datetime(2026, 11, 12, 15, 0, tzinfo=UTC)),
+        (date(2026, 11, 10), time(10, 0), datetime(2026, 11, 10, 1, 0, tzinfo=UTC)),
     ],
+    ids=["day and time", "day only", "midnight", "a past time of the same day"],
 )
-def test_extract_remind_text(raw_text: str, expected: str | None) -> None:
-    assert extract_remind_text(raw_text) == expected
+def test_due_is_the_user_local_time_in_utc(
+    due_date: date, due_time: time | None, expected: datetime
+) -> None:
+    due_at = resolve_due_at(due_date, due_time, written_at=WRITTEN_AT, timezone=JST)
+
+    assert due_at == expected
+    assert due_at.tzinfo is UTC
 
 
-@pytest.mark.parametrize(
-    ("remind_text", "expected"),
-    [
-        ("明日の 9 時", datetime(2026, 11, 11, 0, 0, tzinfo=UTC)),
-        ("午後3時", datetime(2026, 11, 10, 6, 0, tzinfo=UTC)),
-        ("今日の 9 時 30 分", datetime(2026, 11, 10, 0, 30, tzinfo=UTC)),
-        ("明日の 9 時半", datetime(2026, 11, 11, 0, 30, tzinfo=UTC)),
-        ("明後日の 9 時", datetime(2026, 11, 12, 0, 0, tzinfo=UTC)),
-        ("明日", datetime(2026, 11, 11, 14, 59, tzinfo=UTC)),
-    ],
-)
-def test_parse_due_at_in_the_user_timezone(remind_text: str, expected: datetime) -> None:
-    assert parse_due_at(remind_text, now=NOW, timezone=JST) == expected
+def test_there_is_no_due_without_a_day() -> None:
+    assert resolve_due_at(None, time(10, 0), written_at=WRITTEN_AT, timezone=JST) is None
 
 
-def test_parse_due_at_uses_the_local_date_of_now() -> None:
-    # UTC では 11/10 20:00 だが JST では 11/11 05:00
-    now = datetime(2026, 11, 10, 20, 0, tzinfo=UTC)
-    assert parse_due_at("今日の 9 時", now=now, timezone=JST) == datetime(
-        2026, 11, 11, 0, 0, tzinfo=UTC
-    )
+def test_a_day_before_the_capture_was_written_is_dropped() -> None:
+    # UTC では 11/10 20:00 だが、JST では 11/11 05:00
+    written_at = datetime(2026, 11, 10, 20, 0, tzinfo=UTC)
+
+    assert resolve_due_at(date(2026, 11, 10), None, written_at=written_at, timezone=JST) is None
+    assert resolve_due_at(date(2026, 11, 11), None, written_at=written_at, timezone=JST)
 
 
-@pytest.mark.parametrize("remind_text", ["25 時", "9 時 60 分", "ランチ"])
-def test_parse_due_at_returns_none_for_invalid_or_missing_expressions(remind_text: str) -> None:
-    assert parse_due_at(remind_text, now=NOW, timezone=JST) is None
-
-
-def test_parse_due_at_treats_an_unknown_timezone_as_utc() -> None:
-    assert parse_due_at("明日の 9 時", now=NOW, timezone="Not/AZone") == datetime(
-        2026, 11, 11, 9, 0, tzinfo=UTC
-    )
+def test_an_unknown_timezone_is_treated_as_utc() -> None:
+    assert resolve_due_at(
+        date(2026, 11, 11), time(9, 0), written_at=WRITTEN_AT, timezone="Not/AZone"
+    ) == datetime(2026, 11, 11, 9, 0, tzinfo=UTC)

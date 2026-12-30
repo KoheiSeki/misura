@@ -7,15 +7,18 @@ from misura.ai.factory import (
     build_capture_classifier,
     build_clarification_generator,
     build_review_summarizer,
+    build_scenario_details_extractor,
     build_text_embedder,
 )
 from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import FakeTextEmbedder
 from misura.ai.fake_review_summary import FakeReviewSummarizer
+from misura.ai.fake_scenario_details import FakeScenarioDetailsExtractor
 from misura.ai.jev_classifier import JevCaptureClassifier
 from misura.ai.llm_clarification import LlmClarificationGenerator
 from misura.ai.llm_review_summary import LlmReviewSummarizer
+from misura.ai.llm_scenario_details import LlmScenarioDetailsExtractor
 from misura.ai.provider_embedder import ProviderTextEmbedder
 
 
@@ -119,3 +122,14 @@ def test_review_summarizer_uses_the_llm_when_the_api_key_is_set(monkeypatch) -> 
     )
 
     assert isinstance(build_review_summarizer(), LlmReviewSummarizer)
+
+
+def test_scenario_details_extractor_uses_the_llm_only_when_the_api_key_is_set(monkeypatch) -> None:
+    for key, expected in (
+        ("   ", FakeScenarioDetailsExtractor),
+        ("test-key", LlmScenarioDetailsExtractor),
+    ):
+        settings = SimpleNamespace(open_ai_api_key=SecretStr(key))
+        monkeypatch.setattr(factory, "get_settings", lambda settings=settings: settings)
+
+        assert isinstance(build_scenario_details_extractor(), expected)

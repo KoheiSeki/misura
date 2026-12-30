@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from misura.ai.classification import Classification
 from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_embedder import FakeTextEmbedder
+from misura.ai.fake_scenario_details import FakeScenarioDetailsExtractor
 from misura.core.config import get_settings
 from misura.db.engine import dispose_engine, get_engine
 from misura.jobs.recover_stalled_work import STALLED_AFTER, recover_stalled_work
@@ -135,6 +136,9 @@ async def _age(capture_id: UUID) -> None:
 def _use(monkeypatch: pytest.MonkeyPatch, classifier: ObservingClassifier) -> None:
     monkeypatch.setattr(job_module, "build_capture_classifier", lambda: classifier)
     monkeypatch.setattr(job_module, "build_clarification_generator", FakeClarificationGenerator)
+    monkeypatch.setattr(
+        job_module, "build_scenario_details_extractor", FakeScenarioDetailsExtractor
+    )
     monkeypatch.setattr(job_module, "build_text_embedder", FakeTextEmbedder)
 
 

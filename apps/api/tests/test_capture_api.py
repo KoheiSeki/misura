@@ -299,7 +299,6 @@ def test_get_own_capture_returns_scenario() -> None:
             status="proposed",
             title="ランチ",
             amount=1200,
-            remind_text=None,
             policy_version="capture-scenario-v1",
         ),
     )
@@ -312,7 +311,6 @@ def test_get_own_capture_returns_scenario() -> None:
         "status": "proposed",
         "title": "ランチ",
         "amount": 1200,
-        "remindText": None,
         "policyVersion": "capture-scenario-v1",
         "dueAt": None,
         "doneAt": None,
@@ -676,7 +674,6 @@ def test_scenario_response_includes_the_deadline_and_completion_time() -> None:
             status="accepted",
             title="起こして",
             amount=None,
-            remind_text="明日の 9 時",
             policy_version="capture-scenario-v1",
             due_at=due_at,
             done_at=done_at,

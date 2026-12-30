@@ -70,6 +70,23 @@ export function formatJstDateWithWeekday(now: Date): string {
 }
 
 /**
+ * 期限を、日付、曜日、時刻の形に整形する。日付の境界は JST の暦日で決める。
+ *
+ * 記録の詳細で、AI が読み取った期限を、追加する前に確かめるために使う。「金曜」と書いた
+ * 記録の間違いに気づけるように、今日の期限でも、日付と曜日を省かない。
+ *
+ * @param timestamp - ISO 8601 の期限。
+ * @returns `11月13日 金曜日 10:00` の形の文字列。
+ */
+export function formatJstDueWithWeekday(timestamp: string): string {
+  const date = new Date(timestamp);
+
+  assertValidDate(date);
+
+  return `${formatJstDateWithWeekday(date)} ${jstTimeFormatter.format(date)}`;
+}
+
+/**
  * 時刻の、JST の暦日を、`YYYY-MM-DD` にする。
  *
  * ダイジェストの `periodStart`(利用者の暦日)と、今日の日付を比べるために使う。
