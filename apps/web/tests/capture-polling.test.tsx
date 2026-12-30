@@ -25,6 +25,8 @@ const {
 }));
 
 vi.mock("@/features/capture/actions", () => ({
+  acceptCaptureScenarioAction: vi.fn(),
+  unmarkScenarioDoneAction: vi.fn(),
   deleteCaptureAction: deleteCaptureActionMock,
   getCaptureAction: getCaptureActionMock,
   listCapturesAction: listCapturesActionMock,

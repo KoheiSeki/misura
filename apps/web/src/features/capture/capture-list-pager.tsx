@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useState, useTransition } from "react";
+import { useCallback, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { callAction } from "@/lib/api/call-action";
+import { useActionRunner } from "@/lib/api/use-action-runner";
 
 import { listCapturesAction } from "./actions";
 import { CaptureList, type CaptureListItemView } from "./capture-list";
@@ -27,8 +27,24 @@ export function CaptureListPager({
     initialNextCursor,
   );
   const [hasNextPage, setHasNextPage] = useState<boolean>(initialHasNextPage);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const { run, pending, error } = useActionRunner(
+    listCapturesAction,
+    ({ data, meta }) => {
+      const newItems = mapCaptureResponsesToListItemViews(data);
+
+      setItems((current) => {
+        const existingIds = new Set(current.map(({ id }) => id));
+
+        return [
+          ...current,
+          ...newItems.filter(({ id }) => !existingIds.has(id)),
+        ];
+      });
+
+      setNextCursor(meta.nextCursor);
+      setHasNextPage(meta.hasNextPage);
+    },
+  );
   const processingIds = items
     .filter(({ status }) => isCaptureProcessing(status))
     .map(({ id }) => id);
@@ -54,37 +70,9 @@ export function CaptureListPager({
   });
 
   function handleLoadMore() {
-    if (pending || !hasNextPage || !nextCursor) {
-      return;
+    if (hasNextPage && nextCursor) {
+      run(nextCursor);
     }
-
-    setError(null);
-
-    startTransition(async () => {
-      const result = await callAction(() => listCapturesAction(nextCursor));
-      if (result.status === "error") {
-        setError(result.message);
-        return;
-      }
-
-      if (result.status !== "success") {
-        return;
-      }
-
-      const newItems = mapCaptureResponsesToListItemViews(result.data.data);
-
-      setItems((current) => {
-        const existingIds = new Set(current.map(({ id }) => id));
-
-        return [
-          ...current,
-          ...newItems.filter(({ id }) => !existingIds.has(id)),
-        ];
-      });
-
-      setNextCursor(result.data.meta.nextCursor);
-      setHasNextPage(result.data.meta.hasNextPage);
-    });
   }
 
   return (
