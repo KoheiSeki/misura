@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
+import { callAction } from "@/lib/api/call-action";
 import { formatJstDueLabel } from "@/lib/date-time";
 
 import { markScenarioDoneAction } from "./actions";
@@ -57,7 +58,7 @@ export function TodayList({ items: initialItems }: TodayListProps) {
     setError(null);
     setPendingId(captureId);
     startTransition(async () => {
-      const result = await markScenarioDoneAction(captureId);
+      const result = await callAction(() => markScenarioDoneAction(captureId));
       setPendingId(null);
       if (result.status === "error") {
         setError(result.message);

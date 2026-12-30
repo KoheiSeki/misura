@@ -8,6 +8,9 @@ import {
   useState,
 } from "react";
 
+import { callAction } from "@/lib/api/call-action";
+import { submitKeepingInput } from "@/lib/submit-keeping-input";
+
 import { createCaptureAction } from "./actions";
 import { initialCreateCaptureActionState } from "./capture-action-state";
 import type { CreateCaptureActionState } from "./capture-action-state";
@@ -32,7 +35,7 @@ export function CaptureComposer() {
       formData: FormData,
     ): Promise<CreateCaptureActionState> => {
       idempotencyKeyManager.applyTo(formData);
-      return createCaptureAction(previousState, formData);
+      return callAction(() => createCaptureAction(previousState, formData));
     },
     [idempotencyKeyManager],
   );
@@ -58,7 +61,7 @@ export function CaptureComposer() {
   return (
     <CaptureComposerView
       ref={formRef}
-      action={formAction}
+      onSubmit={submitKeepingInput(formAction)}
       pending={pending}
       fieldError={
         state.status === "error" ? state.fieldErrors?.rawText : undefined
