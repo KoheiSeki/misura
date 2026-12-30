@@ -98,13 +98,19 @@ def _service(repository: FakeSearchRepository) -> CaptureService:
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        FakeTextEmbedder(),
         as_profile_repository(FakeProfileRepository()),
     )
 
 
-def _query(q: str, *, mode: str = CAPTURE_SEARCH_MODE_KEYWORD) -> SearchCapturesQuery:
-    return SearchCapturesQuery(user_id=_OWNER_ID, q=q, mode=mode)
+async def _search(
+    service: CaptureService, q: str, *, mode: str = CAPTURE_SEARCH_MODE_KEYWORD
+) -> list[Capture]:
+    embedding = None
+    if mode != CAPTURE_SEARCH_MODE_KEYWORD:
+        embedding = await FakeTextEmbedder().embed_text(q)
+    return await service.search_captures(
+        SearchCapturesQuery(user_id=_OWNER_ID, q=q, mode=mode), embedding
+    )
 
 
 _MILK_ID = UUID(int=1)
@@ -124,7 +130,7 @@ def _default_captures() -> list[Capture]:
 async def test_keyword_search_finds_the_matching_capture() -> None:
     repository = FakeSearchRepository(_default_captures())
 
-    found = await _service(repository).search_captures(_query("牛乳"))
+    found = await _search(_service(repository), "牛乳")
 
     assert [capture.id for capture in found] == [_MILK_ID]
 
@@ -133,7 +139,7 @@ async def test_keyword_search_finds_the_matching_capture() -> None:
 async def test_keyword_search_does_not_match_a_synonym() -> None:
     repository = FakeSearchRepository(_default_captures())
 
-    found = await _service(repository).search_captures(_query("ミルク"))
+    found = await _search(_service(repository), "ミルク")
 
     assert found == []
 
@@ -142,7 +148,7 @@ async def test_keyword_search_does_not_match_a_synonym() -> None:
 async def test_keyword_search_finds_the_note() -> None:
     repository = FakeSearchRepository(_default_captures())
 
-    found = await _service(repository).search_captures(_query("記事"))
+    found = await _search(_service(repository), "記事")
 
     assert [capture.id for capture in found] == [_ARTICLE_ID]
 
@@ -151,9 +157,7 @@ async def test_keyword_search_finds_the_note() -> None:
 async def test_semantic_search_finds_the_synonym() -> None:
     repository = FakeSearchRepository(_default_captures())
 
-    found = await _service(repository).search_captures(
-        _query("ミルク", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
-    )
+    found = await _search(_service(repository), "ミルク", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
 
     assert [capture.id for capture in found] == [_MILK_ID]
 
@@ -163,9 +167,7 @@ async def test_semantic_search_does_not_return_milk_for_a_lunch_query() -> None:
     repository = FakeSearchRepository(_default_captures())
 
     # 固定ベクトルの本文で引く。単独の「ランチ」はhashで牛乳と同じ次元に落ちる
-    found = await _service(repository).search_captures(
-        _query("ランチ 1200 円", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
-    )
+    found = await _search(_service(repository), "ランチ 1200 円", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
 
     assert [capture.id for capture in found] == [_LUNCH_ID]
 
@@ -182,9 +184,7 @@ async def test_hybrid_search_returns_the_captures_found_by_either_method() -> No
         [*_default_captures(), _capture(_MILK_WORD_ID, "ミルクを買う")]
     )
 
-    found = await _service(repository).search_captures(
-        _query("ミルク", mode=CAPTURE_SEARCH_MODE_HYBRID)
-    )
+    found = await _search(_service(repository), "ミルク", mode=CAPTURE_SEARCH_MODE_HYBRID)
 
     assert [capture.id for capture in found] == [_MILK_ID, _MILK_WORD_ID]
 
@@ -200,14 +200,14 @@ def test_the_default_search_mode_is_hybrid_with_the_chosen_weights() -> None:
 async def test_hybrid_search_passes_the_chosen_weights(monkeypatch: pytest.MonkeyPatch) -> None:
     received: dict[str, object] = {}
 
-    async def fake_rank(*_: object, **kwargs: object) -> list[UUID]:
+    def fake_rank(*_: object, **kwargs: object) -> list[UUID]:
         received.update(kwargs)
         return []
 
     monkeypatch.setattr(service_module, "rank_captures_by_hybrid", fake_rank)
 
-    await _service(FakeSearchRepository(_default_captures())).search_captures(
-        _query("牛乳", mode=CAPTURE_SEARCH_MODE_HYBRID)
+    await _search(
+        _service(FakeSearchRepository(_default_captures())), "牛乳", mode=CAPTURE_SEARCH_MODE_HYBRID
     )
 
     assert received["rrf_k"] == HYBRID_RRF_K
@@ -224,8 +224,8 @@ async def test_search_skips_unfinished_captures(mode: str) -> None:
         _default_captures(), statuses={_MILK_ID: CAPTURE_STATUS_PENDING}
     )
 
-    found = await _service(repository).search_captures(
-        _query("牛乳" if mode == CAPTURE_SEARCH_MODE_KEYWORD else "ミルク", mode=mode)
+    found = await _search(
+        _service(repository), "牛乳" if mode == CAPTURE_SEARCH_MODE_KEYWORD else "ミルク", mode=mode
     )
 
     assert found == []
@@ -239,8 +239,8 @@ async def test_search_skips_unfinished_captures(mode: str) -> None:
 async def test_search_skips_other_owners(mode: str) -> None:
     repository = FakeSearchRepository([_capture(_MILK_ID, "牛乳を買う", user_id=_OTHER_ID)])
 
-    found = await _service(repository).search_captures(
-        _query("牛乳" if mode == CAPTURE_SEARCH_MODE_KEYWORD else "ミルク", mode=mode)
+    found = await _search(
+        _service(repository), "牛乳" if mode == CAPTURE_SEARCH_MODE_KEYWORD else "ミルク", mode=mode
     )
 
     assert found == []
@@ -251,7 +251,7 @@ async def test_search_returns_at_most_twenty_captures() -> None:
     captures = [_capture(UUID(int=index + 10), "牛乳を買う") for index in range(25)]
     repository = FakeSearchRepository(captures)
 
-    found = await _service(repository).search_captures(_query("牛乳"))
+    found = await _search(_service(repository), "牛乳")
 
     assert len(found) == 20
 
@@ -260,7 +260,7 @@ async def test_search_returns_at_most_twenty_captures() -> None:
 async def test_search_returns_an_empty_list_without_candidates() -> None:
     repository = FakeSearchRepository([])
 
-    found = await _service(repository).search_captures(_query("牛乳"))
+    found = await _search(_service(repository), "牛乳")
 
     assert found == []
     assert repository.document_calls == 1
@@ -303,7 +303,6 @@ def _stored_terms_service(
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        FakeTextEmbedder(),
         as_profile_repository(FakeProfileRepository()),
         tokenize=tokenize_text,
         keyword_backend=CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
@@ -323,10 +322,8 @@ def test_the_stored_terms_backend_uses_the_weight_chosen_with_sudachi() -> None:
 async def test_stored_terms_keyword_search_gives_the_same_order_as_the_scan(q: str) -> None:
     captures = [*_default_captures(), _capture(_MILK_WORD_ID, "ミルクを買う 牛乳 牛乳")]
 
-    expected = await _service(FakeSearchRepository(captures)).search_captures(_query(q))
-    actual = await _stored_terms_service(FakeStoredTermsRepository(captures)).search_captures(
-        _query(q)
-    )
+    expected = await _search(_service(FakeSearchRepository(captures)), q)
+    actual = await _search(_stored_terms_service(FakeStoredTermsRepository(captures)), q)
 
     assert [capture.id for capture in actual] == [capture.id for capture in expected]
 
@@ -336,7 +333,7 @@ async def test_stored_terms_keyword_search_does_not_read_the_bodies() -> None:
     # 本文と embedding を全件読まないことが、保存した語で引く目的。keyword だけなら、読まない
     repository = FakeStoredTermsRepository(_default_captures())
 
-    found = await _stored_terms_service(repository).search_captures(_query("牛乳"))
+    found = await _search(_stored_terms_service(repository), "牛乳")
 
     assert [capture.id for capture in found] == [_MILK_ID]
     assert repository.document_calls == 0
@@ -348,7 +345,7 @@ async def test_stored_terms_search_falls_back_to_the_scan_while_the_terms_are_st
     # 語の表が最新でない行があると、その記録は、保存した語で引くと見つからない
     repository = FakeStoredTermsRepository(_default_captures(), stale=1)
 
-    found = await _stored_terms_service(repository).search_captures(_query("牛乳"))
+    found = await _search(_stored_terms_service(repository), "牛乳")
 
     assert [capture.id for capture in found] == [_MILK_ID]
     assert repository.document_calls == 1
@@ -360,8 +357,8 @@ async def test_the_readiness_is_checked_once_for_searches_that_share_it() -> Non
     repository = FakeStoredTermsRepository(_default_captures())
     readiness = StoredTermsReadiness(ttl=timedelta(seconds=60))
 
-    await _stored_terms_service(repository, readiness).search_captures(_query("牛乳"))
-    await _stored_terms_service(repository, readiness).search_captures(_query("記事"))
+    await _search(_stored_terms_service(repository, readiness), "牛乳")
+    await _search(_stored_terms_service(repository, readiness), "記事")
 
     assert repository.stale_checks == 1
 
@@ -376,15 +373,17 @@ async def test_hybrid_search_uses_the_weight_of_the_backend_in_use(
 ) -> None:
     received: dict[str, object] = {}
 
-    async def fake_rank(*_: object, **kwargs: object) -> list[UUID]:
+    def fake_rank(*_: object, **kwargs: object) -> list[UUID]:
         received.update(kwargs)
         return []
 
     monkeypatch.setattr(service_module, "rank_captures_by_hybrid", fake_rank)
 
-    await _stored_terms_service(
-        FakeStoredTermsRepository(_default_captures(), stale=stale)
-    ).search_captures(_query("牛乳", mode=CAPTURE_SEARCH_MODE_HYBRID))
+    await _search(
+        _stored_terms_service(FakeStoredTermsRepository(_default_captures(), stale=stale)),
+        "牛乳",
+        mode=CAPTURE_SEARCH_MODE_HYBRID,
+    )
 
     assert received["rrf_k"] == HYBRID_RRF_K
     assert received["keyword_weight"] == weight
@@ -400,9 +399,21 @@ async def test_hybrid_search_uses_the_weight_of_the_backend_in_use(
 async def test_semantic_search_ignores_the_stored_terms() -> None:
     repository = FakeStoredTermsRepository(_default_captures())
 
-    await _stored_terms_service(repository).search_captures(
-        _query("ミルク", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
-    )
+    await _search(_stored_terms_service(repository), "ミルク", mode=CAPTURE_SEARCH_MODE_SEMANTIC)
 
     assert repository.stale_checks == 0
     assert repository.posting_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [CAPTURE_SEARCH_MODE_SEMANTIC, CAPTURE_SEARCH_MODE_HYBRID])
+async def test_a_search_by_meaning_requires_the_embedding_of_the_query(mode: str) -> None:
+    repository = FakeSearchRepository(_default_captures())
+
+    # 黙ってキーワードだけの結果を返すと、つなぎ間違いに気づけない
+    with pytest.raises(ValueError, match="query_embedding"):
+        await _service(repository).search_captures(
+            SearchCapturesQuery(user_id=_OWNER_ID, q="牛乳", mode=mode), None
+        )
+
+    assert repository.document_calls == 0

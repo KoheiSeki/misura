@@ -317,7 +317,6 @@ def _parts(
     service = CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        embedder,
         as_profile_repository(profiles or FakeProfileRepository()),
         **extra,
     )

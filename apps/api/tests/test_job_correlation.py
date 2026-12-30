@@ -60,7 +60,6 @@ class _CaptureHarness:
         monkeypatch.setattr(capture_job, "CaptureRepository", lambda *, session: object())
         monkeypatch.setattr(capture_job, "ProfileRepository", lambda *, session: object())
         monkeypatch.setattr(capture_job, "CaptureService", FakeService)
-        monkeypatch.setattr(capture_job, "build_text_embedder", lambda: object())
         monkeypatch.setattr(capture_job, "retry_delay", lambda attempt: 1.0)
 
 

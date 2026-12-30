@@ -4,7 +4,6 @@ from uuid import UUID
 from arq import Retry
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.embedding import TextEmbedder
 from misura.ai.factory import (
     build_capture_classifier,
     build_clarification_generator,
@@ -29,12 +28,11 @@ from misura.modules.captures.service import CaptureService
 from misura.modules.profiles.repository import ProfileRepository
 
 
-def _service(session: AsyncSession, embedder: TextEmbedder) -> CaptureService:
+def _service(session: AsyncSession) -> CaptureService:
     """job の transaction ごとに、同じ構成の CaptureService を作る。
 
     Args:
         session: その transaction の session。
-        embedder: 検索のための部品。job の処理では使わないが、コンストラクタが要求する。
 
     Returns:
         session に結び付いた CaptureService。
@@ -42,7 +40,6 @@ def _service(session: AsyncSession, embedder: TextEmbedder) -> CaptureService:
     return CaptureService(
         session=session,
         repository=CaptureRepository(session=session),
-        embedder=embedder,
         profiles=ProfileRepository(session=session),
     )
 
@@ -89,9 +86,7 @@ async def process_capture_job(
         embedder = build_text_embedder()
         try:
             async with session_scope() as session:
-                claimed = await _service(session, embedder).claim_capture(
-                    capture_id, processing_generation
-                )
+                claimed = await _service(session).claim_capture(capture_id, processing_generation)
             if claimed is None:
                 return
 
@@ -104,7 +99,7 @@ async def process_capture_job(
             analysis = await analyzer.analyze(claimed)
 
             async with session_scope() as session:
-                await _service(session, embedder).complete_capture(claimed, analysis)
+                await _service(session).complete_capture(claimed, analysis)
 
         except Exception as error:
             is_final_attempt = attempt >= CAPTURE_PROCESSING_MAX_ATTEMPTS
@@ -117,7 +112,7 @@ async def process_capture_job(
             if is_final_attempt:
                 try:
                     async with session_scope() as session:
-                        await _service(session, embedder).mark_processing_failed(
+                        await _service(session).mark_processing_failed(
                             capture_id, processing_generation
                         )
                 except Exception as mark_processing_error:
@@ -138,9 +133,7 @@ async def process_capture_job(
             if delay is not None:
                 try:
                     async with session_scope() as session:
-                        await _service(session, embedder).release_for_retry(
-                            capture_id, processing_generation
-                        )
+                        await _service(session).release_for_retry(capture_id, processing_generation)
                 except Exception as release_error:
                     log_release_failure(
                         job_name=PROCESS_CAPTURE_JOB_NAME, error=release_error, context=context

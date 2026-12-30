@@ -10,7 +10,7 @@ from uuid import UUID, uuid7
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.embedding import TextEmbedder
+from misura.ai.embedding import Embedding
 from misura.ai.tokens import tokenize_sudachi
 from misura.core.timezone import utc_now
 from misura.modules.captures.analysis import CaptureAnalysis, CaptureProcessingInput
@@ -18,7 +18,7 @@ from misura.modules.captures.constants import (
     CAPTURE_KEYWORD_BACKEND_SCAN,
     CAPTURE_KEYWORD_BACKEND_STORED_TERMS,
     CAPTURE_SEARCH_LIMIT,
-    CAPTURE_SEARCH_MODE_HYBRID,
+    CAPTURE_SEARCH_MODE_KEYWORD,
     CAPTURE_SEARCH_MODE_SEMANTIC,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
@@ -89,7 +89,6 @@ class CaptureService:
         self,
         session: AsyncSession,
         repository: CaptureRepository,
-        embedder: TextEmbedder,
         profiles: ProfileRepository,
         *,
         clock: Callable[[], datetime] = utc_now,
@@ -102,7 +101,6 @@ class CaptureService:
         Args:
             session: 冪等キー衝突時の rollback に使うセッション。
             repository: Capture の永続化。
-            embedder: 本文とクエリのベクトル化。
             profiles: ユーザーのタイムゾーンの取得。
             clock: 現在時刻の取得元。シナリオの期限を決める基準になる。
                 テストで固定時刻を差し込めるよう、引数にしている。
@@ -124,7 +122,6 @@ class CaptureService:
 
         self._session = session
         self._repository = repository
-        self._embedder = embedder
         self._profiles = profiles
         self._clock = clock
         self._tokenize = tokenize
@@ -363,13 +360,15 @@ class CaptureService:
         by_id = {capture.id: capture for capture in captures}
         return [by_id[capture_id] for capture_id in ranked_candidate_ids if capture_id in by_id]
 
-    async def search_captures(self, query: SearchCapturesQuery) -> list[Capture]:
+    async def search_captures(
+        self, query: SearchCapturesQuery, query_embedding: Embedding | None
+    ) -> list[Capture]:
         """所有者の完了済みCaptureを、近い順に最大 CAPTURE_SEARCH_LIMIT 件返す。
 
         順位の求め方は、検索方式(`query.mode`)で、3 つのメソッドに振り分ける。順位付けの計算は
         search.py と search_terms.py に任せる。
 
-        - semantic(`_rank_semantic`): クエリ文だけを embedder でベクトル化し、保存済みの
+        - semantic(`_rank_semantic`): 受け取った検索語の embedding を、保存済みの本文の
           embedding と比べる。本文の embedding は作り直さない。
         - hybrid(`_rank_hybrid`): keyword と意味の両方の順位を、Reciprocal Rank Fusion で
           まとめる。語が重なる記録も、意味が近い記録も落とさないため。keyword の重みは、
@@ -380,25 +379,31 @@ class CaptureService:
         語から求める `stored_terms` に分かれる。`stored_terms` でも、語の表が最新でない間は
         `scan` で求める。判定と重みの違いは、`_rank_keyword` と `_rank_hybrid` が持つ。
 
+        検索語の embedding は、ここでは作らない。transaction の中で AI を待たないよう、呼び出し側
+        (`CaptureSearcher`)が、session を開く前に作って渡す。
+
         上限(`CAPTURE_SEARCH_LIMIT`)で切るのは、ここ。0 件なら空リストを返し、例外にはしない。
 
         Args:
             query: 所有者、検索語、検索方式。
+            query_embedding: 検索語の embedding。keyword では使わないので、None でよい。
 
         Returns:
             順位の高い順の Capture。scenario も含む。
 
         Raises:
-            EmbeddingProviderError: semantic と hybrid で、検索語の embedding を作れなかったとき。
-                keyword に切り替えず、そのまま上げる。
+            ValueError: semantic と hybrid で、`query_embedding` が None のとき。黙って keyword に
+                切り替えると、渡し忘れに気づけないため。
         """
 
-        if query.mode == CAPTURE_SEARCH_MODE_SEMANTIC:
-            ranked = await self._rank_semantic(query)
-        elif query.mode == CAPTURE_SEARCH_MODE_HYBRID:
-            ranked = await self._rank_hybrid(query)
-        else:
+        if query.mode == CAPTURE_SEARCH_MODE_KEYWORD:
             ranked = await self._rank_keyword(query)
+        elif query_embedding is None:
+            raise ValueError("query_embedding is required for semantic and hybrid search")
+        elif query.mode == CAPTURE_SEARCH_MODE_SEMANTIC:
+            ranked = await self._rank_semantic(query, query_embedding)
+        else:
+            ranked = await self._rank_hybrid(query, query_embedding)
         capture_ids = ranked[:CAPTURE_SEARCH_LIMIT]
         if not capture_ids:
             return []
@@ -762,7 +767,9 @@ class CaptureService:
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         return urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
-    async def _rank_semantic(self, query: SearchCapturesQuery) -> list[UUID]:
+    async def _rank_semantic(
+        self, query: SearchCapturesQuery, query_embedding: Embedding
+    ) -> list[UUID]:
         """意味検索で、検索語に近い順の capture_id を返す。
 
         所有者の完了した行の embedding を全件読み、検索語の embedding とのコサイン類似度で
@@ -772,22 +779,21 @@ class CaptureService:
 
         Args:
             query: 所有者、検索語、検索方式。
+            query_embedding: 検索語の embedding。
 
         Returns:
             類似度の高い順の capture_id。上限(`CAPTURE_SEARCH_LIMIT`)は、ここでは切らない。
             呼び出し側が、先頭から切る。
-
-        Raises:
-            EmbeddingProviderError: 検索語の embedding を作れなかったとき。keyword に
-                切り替えず、そのまま上げる。
         """
 
         documents = await self._repository.list_search_documents(query.user_id)
-        return await rank_captures_by_semantic(
-            documents, user_id=query.user_id, query=query.q, embedder=self._embedder
+        return rank_captures_by_semantic(
+            documents, user_id=query.user_id, query_embedding=query_embedding
         )
 
-    async def _rank_hybrid(self, query: SearchCapturesQuery) -> list[UUID]:
+    async def _rank_hybrid(
+        self, query: SearchCapturesQuery, query_embedding: Embedding
+    ) -> list[UUID]:
         """keyword と意味の両方の順位を、RRF でまとめた順の capture_id を返す。
 
         意味検索は、所有者の完了した行の embedding が全件要るので、`list_search_documents` を
@@ -807,14 +813,11 @@ class CaptureService:
 
         Args:
             query: 所有者、検索語、検索方式。
+            query_embedding: 検索語の embedding。
 
         Returns:
             RRF の点の高い順の capture_id。上限(`CAPTURE_SEARCH_LIMIT`)は、ここでは切らない。
             呼び出し側が、先頭から切る。
-
-        Raises:
-            EmbeddingProviderError: 検索語の embedding を作れなかったとき。keyword だけに
-                切り替えず、そのまま上げる。
         """
 
         use_stored_terms = await self._should_use_stored_terms()
@@ -822,16 +825,16 @@ class CaptureService:
         if use_stored_terms:
             keyword_ranking = await self._rank_by_stored_terms(query)
         documents = await self._repository.list_search_documents(query.user_id)
-        return await rank_captures_by_hybrid(
+        return rank_captures_by_hybrid(
             documents,
             user_id=query.user_id,
             query=query.q,
-            embedder=self._embedder,
             rrf_k=HYBRID_RRF_K,
             keyword_weight=HYBRID_KEYWORD_WEIGHT_STORED_TERMS
             if use_stored_terms
             else HYBRID_KEYWORD_WEIGHT,
             keyword_ranking=keyword_ranking,
+            query_embedding=query_embedding,
         )
 
     async def _rank_keyword(self, query: SearchCapturesQuery) -> list[UUID]:

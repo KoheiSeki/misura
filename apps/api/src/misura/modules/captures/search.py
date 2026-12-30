@@ -3,6 +3,9 @@
 DB にも HTTP にも依存しない、純粋な関数だけを置く。評価の道具(`misura.evals`)も、本番の
 検索と同じこの関数を呼ぶ方針にしている。評価のために別の実装を作ると、測った結果が、
 本番の検索の結果と食い違うため。
+
+検索語の embedding は、呼び出し側が作って渡す。ここで AI を呼ぶと、DB の接続を持ったまま待つ
+ことになるため。
 """
 
 from collections.abc import Callable, Sequence
@@ -12,7 +15,7 @@ from uuid import UUID
 
 import numpy as np
 
-from misura.ai.embedding import Embedding, TextEmbedder
+from misura.ai.embedding import Embedding
 from misura.ai.tokens import tokenize_text
 from misura.modules.captures.constants import (
     CAPTURE_STATUS_COMPLETED,
@@ -49,12 +52,12 @@ class SearchDocument:
     embedding: Embedding | None = None
 
 
-async def rank_captures_by_hybrid(
+def rank_captures_by_hybrid(
     documents: Sequence[SearchDocument],
     *,
     user_id: UUID,
     query: str,
-    embedder: TextEmbedder,
+    query_embedding: Embedding,
     rrf_k: int = _RRF_K,
     keyword_weight: float = 1.0,
     keyword_ranking: Sequence[UUID] | None = None,
@@ -79,8 +82,8 @@ async def rank_captures_by_hybrid(
         documents: 検索の対象にする行。所有者と状態の絞り込みは、2 つの検索が行う。意味検索は、
             `keyword_ranking` を渡したときも、この行の embedding を使う。
         user_id: 検索する利用者。この利用者の行だけを対象にする。
-        query: 検索語。
-        embedder: 検索語を embedding にする。呼ぶのは 1 回だけ。
+        query: 検索語。キーワード検索が使う。
+        query_embedding: 検索語の embedding。意味検索が使う。
         rrf_k: RRF の定数。1 以上。大きいほど、上位と下位の点の差が小さくなる。
         keyword_weight: キーワード検索の点にかける重み。0 以上。
         keyword_ranking: 呼び出し側が求めた keyword の順位(点の高い順の capture_id)。渡すと、
@@ -93,9 +96,7 @@ async def rank_captures_by_hybrid(
 
     Raises:
         ValueError: `rrf_k` が 1 未満、または `keyword_weight` が負のとき。
-            `fuse_rankings_by_rrf` が判定するので、検索語の embedding を作ったあとになる。
-        EmbeddingProviderError: 検索語の embedding を作れなかったとき。意味検索と同じく、
-            キーワードだけに切り替えず、そのまま上げる。
+            `fuse_rankings_by_rrf` が判定する。
     """
 
     keyword = (
@@ -103,8 +104,8 @@ async def rank_captures_by_hybrid(
         if keyword_ranking is not None
         else rank_capture_by_keyword(documents, user_id=user_id, query=query)
     )
-    semantic = await rank_captures_by_semantic(
-        documents, user_id=user_id, query=query, embedder=embedder
+    semantic = rank_captures_by_semantic(
+        documents, user_id=user_id, query_embedding=query_embedding
     )
     return fuse_rankings_by_rrf(keyword, semantic, rrf_k=rrf_k, keyword_weight=keyword_weight)
 
@@ -175,14 +176,16 @@ def rank_capture_by_keyword(
     return [capture_id for capture_id, score in scored if score > 0]
 
 
-async def rank_captures_by_semantic(
-    documents: Sequence[SearchDocument], *, user_id: UUID, query: str, embedder: TextEmbedder
+def rank_captures_by_semantic(
+    documents: Sequence[SearchDocument],
+    *,
+    user_id: UUID,
+    query_embedding: Embedding,
 ) -> list[UUID]:
     """検索語と意味が近い、完了した自分の Capture を、コサイン類似度が高い順に並べる。
 
-    検索語だけを、`embedder` で 1 回 embedding にする。本文の embedding は、保存済みの
-    ものを使い、作り直さない。検索のたびに全部の本文を embedding にすると、遅く、API の
-    費用もかかるため。
+    本文の embedding は、保存済みのものを使い、作り直さない。検索のたびに全部の本文を
+    embedding にすると、遅く、API の費用もかかるため。
 
     次の行は、対象にしない。embedding が無い行(まだ作っていない、または失敗した行。語が
     重なれば、キーワード検索で見つかる)。embedding の version が検索語と違う行(モデルや
@@ -195,17 +198,11 @@ async def rank_captures_by_semantic(
     Args:
         documents: 検索の対象にする行。所有者と状態の絞り込みは、ここで行う。
         user_id: 検索する利用者。
-        query: 検索語。
-        embedder: 検索語を embedding にする。呼ぶのは 1 回だけ。
+        query_embedding: 検索語の embedding。
 
     Returns:
         類似度の高い順の capture_id。
-
-    Raises:
-        EmbeddingProviderError: 検索語の embedding を作れなかったとき。
     """
-
-    embed_query = await embedder.embed_text(query)
 
     candidates = [
         document
@@ -215,10 +212,11 @@ async def rank_captures_by_semantic(
     cosine_similarities = [
         (
             candidate.capture_id,
-            _cosine_similarity(list(embed_query.vector), list(candidate.embedding.vector)),
+            _cosine_similarity(list(query_embedding.vector), list(candidate.embedding.vector)),
         )
         for candidate in candidates
-        if candidate.embedding is not None and candidate.embedding.version == embed_query.version
+        if candidate.embedding is not None
+        and candidate.embedding.version == query_embedding.version
     ]
     cosine_similarities.sort(key=lambda item: (-item[1], item[0]))
 
