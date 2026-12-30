@@ -7,7 +7,6 @@ import pytest
 from profile_helpers import FakeProfileRepository, as_profile_repository
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.fake_embedder import FakeTextEmbedder
 from misura.modules.captures.constants import (
     CAPTURE_MESSAGE_ROLE_ASSISTANT,
     CAPTURE_STATUS_COMPLETED,
@@ -83,7 +82,6 @@ def _service(repository: _Repository) -> CaptureService:
     return CaptureService(
         cast(AsyncSession, None),
         cast(CaptureRepository, repository),
-        FakeTextEmbedder(),
         as_profile_repository(FakeProfileRepository()),
     )
 

@@ -264,24 +264,25 @@ async def _rank(
             return await keyword_ranker(query)
         return rank_capture_by_keyword(documents, user_id=EVAL_USER_ID, query=query)
 
+    query_embedding = await embedder.embed_text(query)
     if mode == CAPTURE_SEARCH_MODE_SEMANTIC:
-        return await rank_captures_by_semantic(
-            documents, user_id=EVAL_USER_ID, query=query, embedder=embedder
+        return rank_captures_by_semantic(
+            documents, user_id=EVAL_USER_ID, query_embedding=query_embedding
         )
     if mode == CAPTURE_SEARCH_MODE_HYBRID:
         if keyword_ranker is not None:
             keyword = await keyword_ranker(query)
-            semantic = await rank_captures_by_semantic(
-                documents, user_id=EVAL_USER_ID, query=query, embedder=embedder
+            semantic = rank_captures_by_semantic(
+                documents, user_id=EVAL_USER_ID, query_embedding=query_embedding
             )
             return fuse_rankings_by_rrf(
                 keyword, semantic, rrf_k=rrf_k, keyword_weight=keyword_weight
             )
-        return await rank_captures_by_hybrid(
+        return rank_captures_by_hybrid(
             documents,
             user_id=EVAL_USER_ID,
             query=query,
-            embedder=embedder,
+            query_embedding=query_embedding,
             rrf_k=rrf_k,
             keyword_weight=keyword_weight,
         )

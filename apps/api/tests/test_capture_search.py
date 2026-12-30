@@ -208,11 +208,15 @@ async def test_semantic_search_ranks_nearby_vectors() -> None:
     ]
     embedder = FakeTextEmbedder()
 
-    assert await rank_captures_by_semantic(
-        documents, user_id=_OWNER_ID, query="ミルク", embedder=embedder
+    assert rank_captures_by_semantic(
+        documents,
+        user_id=_OWNER_ID,
+        query_embedding=await embedder.embed_text("ミルク"),
     ) == [milk_buy.capture_id]
-    assert await rank_captures_by_semantic(
-        documents, user_id=_OWNER_ID, query="読みもの", embedder=embedder
+    assert rank_captures_by_semantic(
+        documents,
+        user_id=_OWNER_ID,
+        query_embedding=await embedder.embed_text("読みもの"),
     ) == [article.capture_id]
 
 
@@ -230,11 +234,10 @@ async def test_semantic_search_skips_a_different_embedding_version() -> None:
         ),
     )
 
-    assert await rank_captures_by_semantic(
+    assert rank_captures_by_semantic(
         [stale, current],
         user_id=_OWNER_ID,
-        query="ミルク",
-        embedder=FakeTextEmbedder(),
+        query_embedding=await FakeTextEmbedder().embed_text("ミルク"),
     ) == [current.capture_id]
 
 
@@ -245,11 +248,10 @@ async def test_semantic_search_orders_ties_by_capture_id() -> None:
         await _embedded(10, "牛乳を買う"),
     ]
 
-    assert await rank_captures_by_semantic(
+    assert rank_captures_by_semantic(
         documents,
         user_id=_OWNER_ID,
-        query="ミルク",
-        embedder=FakeTextEmbedder(),
+        query_embedding=await FakeTextEmbedder().embed_text("ミルク"),
     ) == [UUID(int=10), UUID(int=20)]
 
 
@@ -260,11 +262,11 @@ async def test_hybrid_puts_a_document_found_by_both_methods_first() -> None:
     semantic_only = _vector_document(11, "ミルクを買う", (1, 0))  # semantic 1 位だけ
     neither = _vector_document(12, "パンを買う", (0, 1))  # どちらにも出ない(類似度 0)
 
-    ranked = await rank_captures_by_hybrid(
+    ranked = rank_captures_by_hybrid(
         [neither, semantic_only, both],
         user_id=_OWNER_ID,
         query="牛乳",
-        embedder=_StubEmbedder({"牛乳": (1, 0)}),
+        query_embedding=await _StubEmbedder({"牛乳": (1, 0)}).embed_text("牛乳"),
     )
 
     # both は 1/61 + 1/62、semantic_only は 1/61。片方だけに出た文書も残る
@@ -277,11 +279,11 @@ async def test_hybrid_breaks_ties_by_capture_id() -> None:
     keyword_only = _vector_document(5, "牛乳を買う", (0, 1))  # semantic は類似度 0
     semantic_only = _vector_document(3, "ミルクを買う", (1, 0))  # keyword に出ない
 
-    ranked = await rank_captures_by_hybrid(
+    ranked = rank_captures_by_hybrid(
         [keyword_only, semantic_only],
         user_id=_OWNER_ID,
         query="牛乳",
-        embedder=_StubEmbedder({"牛乳": (1, 0)}),
+        query_embedding=await _StubEmbedder({"牛乳": (1, 0)}).embed_text("牛乳"),
     )
 
     assert ranked == [UUID(int=3), UUID(int=5)]
@@ -296,11 +298,11 @@ async def test_hybrid_ignores_other_users_and_unfinished_captures() -> None:
         _vector_document(12, "牛乳を買う", (1, 0), status=CAPTURE_STATUS_PENDING),
     ]
 
-    ranked = await rank_captures_by_hybrid(
+    ranked = rank_captures_by_hybrid(
         documents,
         user_id=_OWNER_ID,
         query="牛乳",
-        embedder=_StubEmbedder({"牛乳": (1, 0)}),
+        query_embedding=await _StubEmbedder({"牛乳": (1, 0)}).embed_text("牛乳"),
     )
 
     assert ranked == [owned.capture_id]
@@ -313,11 +315,11 @@ async def test_hybrid_keeps_the_semantic_order_when_the_keyword_finds_nothing() 
     far = _vector_document(10, "豆乳を買う", (0.6, 0.8))
     near = _vector_document(20, "牛乳を買う", (1, 0))
 
-    ranked = await rank_captures_by_hybrid(
+    ranked = rank_captures_by_hybrid(
         [far, near],
         user_id=_OWNER_ID,
         query="ミルク",
-        embedder=_StubEmbedder({"ミルク": (1, 0)}),
+        query_embedding=await _StubEmbedder({"ミルク": (1, 0)}).embed_text("ミルク"),
     )
 
     assert ranked == [near.capture_id, far.capture_id]
@@ -328,11 +330,11 @@ async def test_hybrid_still_finds_a_document_without_an_embedding() -> None:
     # embedding を作る job が終わっていない、または失敗した行も、語が重なれば見つかる
     without_embedding = _document(10, "牛乳を買う")
 
-    ranked = await rank_captures_by_hybrid(
+    ranked = rank_captures_by_hybrid(
         [without_embedding],
         user_id=_OWNER_ID,
         query="牛乳",
-        embedder=_StubEmbedder({"牛乳": (1, 0)}),
+        query_embedding=await _StubEmbedder({"牛乳": (1, 0)}).embed_text("牛乳"),
     )
 
     assert ranked == [without_embedding.capture_id]
@@ -342,11 +344,11 @@ async def test_hybrid_still_finds_a_document_without_an_embedding() -> None:
 async def test_hybrid_returns_nothing_when_neither_method_matches() -> None:
     unrelated = _vector_document(10, "パンを買う", (0, 1))
 
-    ranked = await rank_captures_by_hybrid(
+    ranked = rank_captures_by_hybrid(
         [unrelated],
         user_id=_OWNER_ID,
         query="牛乳",
-        embedder=_StubEmbedder({"牛乳": (1, 0)}),
+        query_embedding=await _StubEmbedder({"牛乳": (1, 0)}).embed_text("牛乳"),
     )
 
     assert ranked == []
@@ -360,14 +362,17 @@ async def test_hybrid_defaults_keep_the_current_order() -> None:
     documents = [keyword_only, semantic_only, both]
     embedder = _StubEmbedder({"牛乳": (1, 0)})
 
-    omitted = await rank_captures_by_hybrid(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder
-    )
-    explicit = await rank_captures_by_hybrid(
+    omitted = rank_captures_by_hybrid(
         documents,
         user_id=_OWNER_ID,
         query="牛乳",
-        embedder=embedder,
+        query_embedding=await embedder.embed_text("牛乳"),
+    )
+    explicit = rank_captures_by_hybrid(
+        documents,
+        user_id=_OWNER_ID,
+        query="牛乳",
+        query_embedding=await embedder.embed_text("牛乳"),
         rrf_k=60,
         keyword_weight=1.0,
     )
@@ -386,11 +391,19 @@ async def test_a_lower_keyword_weight_lets_semantic_win() -> None:
     documents = [keyword_only, semantic_only]
     embedder = _StubEmbedder({"牛乳": (1, 0)})
 
-    equal = await rank_captures_by_hybrid(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder, keyword_weight=1.0
+    equal = rank_captures_by_hybrid(
+        documents,
+        user_id=_OWNER_ID,
+        query="牛乳",
+        query_embedding=await embedder.embed_text("牛乳"),
+        keyword_weight=1.0,
     )
-    lowered = await rank_captures_by_hybrid(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder, keyword_weight=0.25
+    lowered = rank_captures_by_hybrid(
+        documents,
+        user_id=_OWNER_ID,
+        query="牛乳",
+        query_embedding=await embedder.embed_text("牛乳"),
+        keyword_weight=0.25,
     )
 
     assert equal == [keyword_only.capture_id, semantic_only.capture_id]
@@ -405,11 +418,17 @@ async def test_keyword_weight_zero_matches_semantic_only() -> None:
     documents = [keyword_only, semantic_only, both]
     embedder = _StubEmbedder({"牛乳": (1, 0)})
 
-    hybrid = await rank_captures_by_hybrid(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder, keyword_weight=0
+    hybrid = rank_captures_by_hybrid(
+        documents,
+        user_id=_OWNER_ID,
+        query="牛乳",
+        query_embedding=await embedder.embed_text("牛乳"),
+        keyword_weight=0,
     )
-    semantic = await rank_captures_by_semantic(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder
+    semantic = rank_captures_by_semantic(
+        documents,
+        user_id=_OWNER_ID,
+        query_embedding=await embedder.embed_text("牛乳"),
     )
 
     assert hybrid == semantic == [semantic_only.capture_id, both.capture_id]
@@ -421,11 +440,11 @@ async def test_hybrid_rejects_an_invalid_weight_or_constant(
     rrf_k: int, keyword_weight: float
 ) -> None:
     with pytest.raises(ValueError):
-        await rank_captures_by_hybrid(
+        rank_captures_by_hybrid(
             [],
             user_id=_OWNER_ID,
             query="x",
-            embedder=FakeTextEmbedder(),
+            query_embedding=await FakeTextEmbedder().embed_text("x"),
             rrf_k=rrf_k,
             keyword_weight=keyword_weight,
         )
@@ -439,11 +458,10 @@ async def test_semantic_search_keeps_the_order_when_a_document_has_a_zero_vector
     zero = _vector_document(11, "!!!", (0, 0))
     near = _vector_document(12, "牛乳を買う", (1, 0))
 
-    ranked = await rank_captures_by_semantic(
+    ranked = rank_captures_by_semantic(
         [far, zero, near],
         user_id=_OWNER_ID,
-        query="ミルク",
-        embedder=_StubEmbedder({"ミルク": (1, 0)}),
+        query_embedding=await _StubEmbedder({"ミルク": (1, 0)}).embed_text("ミルク"),
     )
 
     assert ranked == [near.capture_id, far.capture_id]
@@ -454,11 +472,10 @@ async def test_semantic_search_returns_nothing_for_a_zero_query_vector() -> None
     # 検索語が語を含まず(記号だけなど)、fake の embedder が零ベクトルを返したとき
     document = _vector_document(10, "牛乳を買う", (1, 0))
 
-    ranked = await rank_captures_by_semantic(
+    ranked = rank_captures_by_semantic(
         [document],
         user_id=_OWNER_ID,
-        query="!!!",
-        embedder=_StubEmbedder({"!!!": (0, 0)}),
+        query_embedding=await _StubEmbedder({"!!!": (0, 0)}).embed_text("!!!"),
     )
 
     assert ranked == []
@@ -522,11 +539,18 @@ async def test_hybrid_is_the_fusion_of_the_keyword_and_semantic_rankings() -> No
     embedder = _StubEmbedder({"牛乳": (1, 0)})
 
     keyword = rank_capture_by_keyword(documents, user_id=_OWNER_ID, query="牛乳")
-    semantic = await rank_captures_by_semantic(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder
+    semantic = rank_captures_by_semantic(
+        documents,
+        user_id=_OWNER_ID,
+        query_embedding=await embedder.embed_text("牛乳"),
     )
-    hybrid = await rank_captures_by_hybrid(
-        documents, user_id=_OWNER_ID, query="牛乳", embedder=embedder, rrf_k=10, keyword_weight=0.25
+    hybrid = rank_captures_by_hybrid(
+        documents,
+        user_id=_OWNER_ID,
+        query="牛乳",
+        query_embedding=await embedder.embed_text("牛乳"),
+        rrf_k=10,
+        keyword_weight=0.25,
     )
 
     assert hybrid == fuse_rankings_by_rrf(keyword, semantic, rrf_k=10, keyword_weight=0.25)

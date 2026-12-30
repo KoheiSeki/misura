@@ -203,7 +203,7 @@ except Exception as error:
 
 ### 3-8. 範囲の外
 
-- **api の検索:** `_rank_semantic` と `_rank_hybrid` は、先に SQL を実行し、そのあとで検索語の embedding(外部 API)を作る。そのため、embedding の間、リクエストの接続を握る。待ちは、数百 ms の見込みで、worker の AI(数秒)より短い。**この PR では直さない。** embedding を先に作ってから SQL を実行する順にすれば、握る時間をなくせる(別の改善)。
+- **api の検索:** `_rank_semantic` と `_rank_hybrid` は、先に SQL を実行し、そのあとで検索語の embedding(外部 API)を作る。そのため、embedding の間、リクエストの接続を握る。待ちは、数百 ms の見込みで、worker の AI(数秒)より短い。**この PR では直さない。** embedding を先に作ってから SQL を実行する順にすれば、握る時間をなくせる(別の改善)。→ 文書 51 で直す(2026-12-30)。RLS の対応(文書 43)で、リクエストの初めに接続を取るようになったので、順番を変えるだけでは足りなくなった。
 - `get_session` の、リクエスト全体で 1 トランザクション、という形は、変えない。
 
 ### 3-9. 検討した案

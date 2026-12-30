@@ -18,7 +18,7 @@ from misura.modules.captures.errors import (
     MalformedCursorError,
     ScenarioNotAcceptableError,
 )
-from misura.modules.captures.router import _get_capture_service
+from misura.modules.captures.router import _get_capture_searcher, _get_capture_service
 from misura.modules.captures.types import (
     Capture,
     CapturePage,
@@ -102,7 +102,7 @@ class FakeCaptureService:
         items = [capture for capture in self.captures.values() if capture.user_id == query.user_id]
         return CapturePage(items=items, next_cursor=None, has_next_page=False)
 
-    async def search_captures(self, query: SearchCapturesQuery) -> list[Capture]:
+    async def search(self, query: SearchCapturesQuery) -> list[Capture]:
         self.search_calls.append((query.q, query.mode))
         return [
             capture
@@ -180,6 +180,7 @@ class FakeCaptureService:
 def _client(fake: FakeCaptureService, *, authenticated: bool = True) -> TestClient:
     app = create_app()
     app.dependency_overrides[_get_capture_service] = lambda: fake
+    app.dependency_overrides[_get_capture_searcher] = lambda: fake
     if authenticated:
         app.dependency_overrides[get_principal] = lambda: Principal(
             user_id=OWNER_ID, permissions=frozenset()

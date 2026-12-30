@@ -4,9 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from misura.ai.factory import (
-    build_text_embedder,
-)
+from misura.ai.factory import build_text_embedder
 from misura.api.dependencies import RateLimited, get_principal, get_user_session
 from misura.api.openapi import problem_responses
 from misura.api.rate_limits import AI_RETRY, CAPTURE_CREATE, DEFAULT, SEARCH
@@ -30,6 +28,7 @@ from misura.modules.captures.schemas import (
     UpdateCaptureRequest,
 )
 from misura.modules.captures.search_readiness import StoredTermsReadiness
+from misura.modules.captures.searcher import CaptureSearcher
 from misura.modules.captures.service import CaptureService
 from misura.modules.captures.types import (
     Capture,
@@ -59,7 +58,36 @@ def _get_capture_service(
         session: リクエストの DB セッション。repository と profiles が共有する。
 
     Returns:
-        分類器、聞き返しの生成器、embedder を、設定に合わせて選んだ CaptureService。
+        リクエストの session に結び付いた CaptureService。
+    """
+
+    return _build_capture_service(session)
+
+
+def _get_capture_searcher() -> CaptureSearcher:
+    """検索のための CaptureSearcher を組み立てる。
+
+    リクエストの session(`get_user_session`)には依存させない。依存させると、AI を呼ぶ前に接続を
+    取ってしまうため。session は、`CaptureSearcher` が AI の後に開く。
+
+    Returns:
+        設定に合わせて選んだ embedder を持つ CaptureSearcher。
+    """
+
+    return CaptureSearcher(build_text_embedder(), _build_capture_service)
+
+
+def _build_capture_service(session: AsyncSession) -> CaptureService:
+    """session に結び付いた CaptureService を作る。
+
+    リクエストの session を使う経路と、自分で session を開く検索とで、同じ構成にするため、
+    関数に分けている。
+
+    Args:
+        session: DB セッション。repository と profiles が共有する。
+
+    Returns:
+        キーワード検索の方式を、設定に合わせて選んだ CaptureService。
     """
 
     repository = CaptureRepository(session=session)
@@ -67,7 +95,6 @@ def _get_capture_service(
     return CaptureService(
         session=session,
         repository=repository,
-        embedder=build_text_embedder(),
         profiles=profile,
         keyword_backend=get_settings().keyword_search_backend,
         terms_readiness=_stored_terms_readiness,
@@ -304,7 +331,7 @@ async def search_captures(
     q: str = Query(min_length=1, max_length=200),
     mode: Annotated[CaptureSearchMode, Query()] = CAPTURE_SEARCH_MODE_DEFAULT,
     principal: Principal = Depends(get_principal),
-    service: CaptureService = Depends(_get_capture_service),
+    searcher: CaptureSearcher = Depends(_get_capture_searcher),
 ):
     """完了した記録を、自分の分だけ検索する。
 
@@ -315,7 +342,7 @@ async def search_captures(
     """
 
     query = SearchCapturesQuery(user_id=principal.user_id, q=q, mode=mode)
-    captures = await service.search_captures(query)
+    captures = await searcher.search(query)
     return ApiResponse(data=[_to_capture_response(capture) for capture in captures])
 
 
