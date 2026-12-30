@@ -138,7 +138,7 @@ completed の Capture から作った「やること」の提案と、そのユ�
 | `user_id` | `uuid` | NO | — | 所有者。Capture と同じ値。`app.profiles(user_id)` への FK |
 | `route` | `text` | NO | — | `shopping` / `reminder` / `expense` |
 | `status` | `text` | NO | — | `proposed`(提案)/ `accepted`(ユーザーが確認) |
-| `title` | `text` | NO | — | 画面に出す題。1〜200 文字 |
+| `title` | `text` | NO | — | 画面に出す題。1〜200 文字。長い本文は、切って末尾を「…」にする |
 | `amount` | `integer` | YES | — | 円の整数。支出で金額が取れたときだけ。0 以上 |
 | `policy_version` | `text` | NO | — | シナリオの policy の版。`capture-scenario-v1` |
 | `due_at` | `timestamptz` | YES | — | 期限。AI が読み取った日と時刻を、ユーザーの timezone で直した値。reminder で日が決まったときだけ |
