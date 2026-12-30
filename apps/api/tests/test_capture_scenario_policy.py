@@ -52,6 +52,23 @@ def test_the_title_is_the_trimmed_text(raw_text: str) -> None:
     assert proposal.title == "牛乳を買う"
 
 
+@pytest.mark.parametrize(
+    ("raw_text", "expected"),
+    [
+        ("あ" * 200, "あ" * 200),
+        ("  " + "あ" * 200 + "  ", "あ" * 200),
+        ("あ" * 201, "あ" * 199 + "…"),
+        ("あ" * 2000, "あ" * 199 + "…"),
+    ],
+    ids=["200", "200 with spaces", "201", "2000"],
+)
+def test_a_long_title_is_cut_to_200_characters(raw_text: str, expected: str) -> None:
+    proposal = _propose("shopping", raw_text)
+
+    assert proposal is not None
+    assert proposal.title == expected
+
+
 def test_a_reminder_takes_the_due_only() -> None:
     proposal = _propose("reminder", details=FULL)
 

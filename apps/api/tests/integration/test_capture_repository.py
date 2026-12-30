@@ -517,6 +517,34 @@ async def test_complete_capture_inserts_proposed_scenario(session: AsyncSession)
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("length", [200, 201, 2000])
+async def test_complete_capture_saves_the_scenario_of_a_long_text(
+    session: AsyncSession, length: int
+) -> None:
+    user_id = uuid4()
+    await _insert_auth_user(session, user_id)
+    repo = CaptureRepository(session)
+    capture = await _create_capture(repo, user_id, raw_text="あ" * length)
+    await session.execute(
+        update(CaptureModel)
+        .where(CaptureModel.id == capture.id)
+        .values(status=CAPTURE_STATUS_PROCESSING)
+    )
+    proposal = propose_capture_scenario(
+        route="reminder",
+        raw_text=capture.raw_text,
+        details=ScenarioDetails(),
+        written_at=_NOW,
+        timezone="Asia/Tokyo",
+    )
+
+    completed = await _complete_classification(repo, capture, scenario=proposal)
+
+    assert completed is not None
+    assert completed.raw_text == "あ" * length
+
+
+@pytest.mark.integration
 async def test_complete_capture_does_not_insert_scenario_for_other_generation(
     session: AsyncSession,
 ) -> None:

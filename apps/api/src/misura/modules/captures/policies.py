@@ -17,6 +17,7 @@ from misura.modules.captures.constants import (
     CAPTURE_ROUTE_REMINDER,
     CAPTURE_SCENARIO_ROUTES,
     CAPTURE_SCENARIO_STATUS_PROPOSED,
+    CAPTURE_SCENARIO_TITLE_MAX_LENGTH,
 )
 from misura.modules.captures.conversation import ConversationTurn
 from misura.modules.captures.due import resolve_due_at
@@ -42,7 +43,7 @@ class ScenarioProposal:
     Attributes:
         route: shopping、reminder、expense のいずれか。
         status: 保存時は常に proposed。accepted にできるのは確認 API だけ。
-        title: 画面に出すシナリオの題。
+        title: 画面に出すシナリオの題。200 文字まで。長い本文は、切って末尾を「…」にする。
         amount: 円の整数。支出で金額が取れたときだけ。
         policy_version: シナリオを作った policy の版。
         due_at: 期限。UTC の aware な datetime。reminder で解釈できたときだけ。
@@ -113,8 +114,8 @@ def propose_capture_scenario(
 ) -> ScenarioProposal | None:
     """route が実行できるものなら、シナリオの提案を作る。
 
-    shopping、reminder、expense だけが対象。題は、本文を trim した値にする。返信の内容は、
-    題に入れない。金額は expense、期限は reminder のときだけ入れる。
+    shopping、reminder、expense だけが対象。題は、本文を trim し、長ければ切った値にする。
+    返信の内容は、題に入れない。金額は expense、期限は reminder のときだけ入れる。
 
     Args:
         route: 確定した route。
@@ -131,7 +132,7 @@ def propose_capture_scenario(
         return None
 
     title, amount, due_at = (
-        raw_text.strip(),
+        _title(raw_text),
         _expense_amount(route, details),
         _due_at(route=route, details=details, written_at=written_at, timezone=timezone),
     )
@@ -186,6 +187,25 @@ def asked_details_route(turns: Sequence[ConversationTurn]) -> str | None:
         if questions[-1] == question:
             return route
     return None
+
+
+def _title(raw_text: str) -> str:
+    """本文から、シナリオの題を作る。
+
+    DB に保存できる長さを超える本文は、切って末尾を「…」にする。切らないと保存に失敗し、
+    記録の全体が失敗になるため。全文は、Capture の本文に残っている。
+
+    Args:
+        raw_text: Capture の本文。
+
+    Returns:
+        前後の空白を除いた題。`CAPTURE_SCENARIO_TITLE_MAX_LENGTH` 文字以下。
+    """
+
+    title = raw_text.strip()
+    if len(title) <= CAPTURE_SCENARIO_TITLE_MAX_LENGTH:
+        return title
+    return title[: CAPTURE_SCENARIO_TITLE_MAX_LENGTH - 1] + "…"
 
 
 def _expense_amount(

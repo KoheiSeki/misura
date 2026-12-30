@@ -381,7 +381,8 @@ export type ProtectedResourceResponse = {
  * 記録から作った、やることの提案と、その進み具合。
  *
  * status が proposed なら提案、accepted ならユーザーが確認済み。doneAt が入って
- * いれば完了済みで、status とは独立している。amount は支出で金額が取れたときだけ、
+ * いれば完了済みで、status とは独立している。title は 200 文字までで、長い本文は切って
+ * 末尾を「…」にする。全文は rawText にある。amount は支出で金額が取れたときだけ、
  * dueAt は予定で日が決まったときだけ入る。
  */
 export type ScenarioResponse = {

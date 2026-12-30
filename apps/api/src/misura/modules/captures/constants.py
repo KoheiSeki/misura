@@ -79,3 +79,6 @@ STORED_TERMS_READINESS_TTL = timedelta(seconds=60)
 
 CAPTURE_MESSAGE_ROLE_ASSISTANT = "assistant"
 CAPTURE_MESSAGE_ROLE_USER = "user"
+
+# DB の制約 ck_capture_scenarios__title と同じ値。変えるときは、migration も一緒に変える
+CAPTURE_SCENARIO_TITLE_MAX_LENGTH = 200

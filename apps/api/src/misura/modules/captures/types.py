@@ -149,7 +149,7 @@ class CaptureScenario:
     Attributes:
         route: shopping、reminder、expense のいずれか。
         status: proposed か accepted。ユーザーが確認したかを表す。
-        title: 画面に出す題。
+        title: 画面に出す題。本文が長いときは、途中で切れている。全文は Capture の raw_text。
         amount: 円の整数。支出で金額が取れたときだけ。
         policy_version: シナリオを作った policy の版。
         due_at: 期限。UTC の aware な datetime。解釈できなければ None。
