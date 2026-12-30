@@ -15,6 +15,7 @@ import {
 
 import { ConfirmDialog } from "@/components/app/confirm-dialog";
 import { callAction } from "@/lib/api/call-action";
+import { useActionRunner } from "@/lib/api/use-action-runner";
 import { formatJstTime } from "@/lib/date-time";
 import { submitKeepingInput } from "@/lib/submit-keeping-input";
 
@@ -85,10 +86,6 @@ export function CaptureDetailEditor({
     },
     initialUpdateCaptureActionState,
   );
-  const [deletePending, startDeleteTransition] = useTransition();
-  const [deleteError, setDeleteError] = useState<string>();
-  const [retryPending, startRetryTransition] = useTransition();
-  const [retryError, setRetryError] = useState<string>();
   const [clarificationText, setClarificationText] = useState<
     string | null | undefined
   >(initialClarificationText);
@@ -134,10 +131,16 @@ export function CaptureDetailEditor({
     captureIds: isCaptureProcessing(status) ? [captureId] : [],
     onCapture: handlePolledCapture,
   });
-  const [acceptPending, startAcceptTransition] = useTransition();
-  const [acceptError, setAcceptError] = useState<string>();
-  const [undoDonePending, startUndoDoneTransition] = useTransition();
-  const [undoDoneError, setUndoDoneError] = useState<string>();
+  const remove = useActionRunner(deleteCaptureAction);
+  const retry = useActionRunner(retryCaptureAction, (capture) =>
+    setStatus(capture.status),
+  );
+  const accept = useActionRunner(acceptCaptureScenarioAction, (capture) =>
+    setScenario(capture.scenario),
+  );
+  const undoDone = useActionRunner(unmarkScenarioDoneAction, (capture) =>
+    setScenario(capture.scenario),
+  );
   const completed = status === "completed";
   const showClarification = completed && Boolean(clarificationText);
   const canReply = showClarification;
@@ -145,45 +148,7 @@ export function CaptureDetailEditor({
 
   function handleDelete() {
     setConfirmingDelete(false);
-    setDeleteError(undefined);
-    startDeleteTransition(async () => {
-      const result = await callAction(() => deleteCaptureAction(captureId));
-      if (result.status === "error") {
-        setDeleteError(result.message);
-      }
-    });
-  }
-
-  function handleAccept() {
-    setAcceptError(undefined);
-    startAcceptTransition(async () => {
-      const result = await callAction(() =>
-        acceptCaptureScenarioAction(captureId),
-      );
-      if (result.status === "error") {
-        setAcceptError(result.message);
-        return;
-      }
-      if (result.status === "success") {
-        setScenario(result.data.scenario);
-      }
-    });
-  }
-
-  function handleUndoDone() {
-    setUndoDoneError(undefined);
-    startUndoDoneTransition(async () => {
-      const result = await callAction(() =>
-        unmarkScenarioDoneAction(captureId),
-      );
-      if (result.status === "error") {
-        setUndoDoneError(result.message);
-        return;
-      }
-      if (result.status === "success") {
-        setScenario(result.data.scenario);
-      }
-    });
+    remove.run(captureId);
   }
 
   function handleReply(event: FormEvent<HTMLFormElement>) {
@@ -213,20 +178,6 @@ export function CaptureDetailEditor({
 
   const editingDisabled = status === "processing" || status === "completed";
 
-  function handleRetry() {
-    setRetryError(undefined);
-    startRetryTransition(async () => {
-      const result = await callAction(() => retryCaptureAction(captureId));
-      if (result.status === "error") {
-        setRetryError(result.message);
-        return;
-      }
-      if (result.status === "success") {
-        setStatus(result.data.status);
-      }
-    });
-  }
-
   return (
     <>
       <CaptureDetailEditorView
@@ -237,13 +188,15 @@ export function CaptureDetailEditor({
           state.status === "error" ? state.fieldErrors?.rawText : undefined
         }
         message={state.status === "idle" ? undefined : state.message}
-        errorMessage={deleteError}
+        errorMessage={remove.error}
         pollingError={pollingError}
         pollingRetryButtonProps={{ onClick: retryPolling }}
-        retryError={retryError}
-        retryPending={retryPending}
+        retryError={retry.error}
+        retryPending={retry.pending}
         retryButtonProps={
-          status === "failed" ? { onClick: handleRetry } : undefined
+          status === "failed"
+            ? { onClick: () => retry.run(captureId) }
+            : undefined
         }
         clarificationText={showClarification ? clarificationText : undefined}
         messages={messages.map((message) => ({
@@ -262,24 +215,26 @@ export function CaptureDetailEditor({
         scenarioAccepted={visibleScenario?.status === "accepted"}
         acceptButtonProps={
           visibleScenario?.status === "proposed"
-            ? { onClick: handleAccept }
+            ? { onClick: () => accept.run(captureId) }
             : undefined
         }
-        acceptPending={acceptPending}
-        acceptError={acceptError}
+        acceptPending={accept.pending}
+        acceptError={accept.error}
         scenarioDone={Boolean(visibleScenario?.doneAt)}
         undoDoneButtonProps={
-          visibleScenario?.doneAt ? { onClick: handleUndoDone } : undefined
+          visibleScenario?.doneAt
+            ? { onClick: () => undoDone.run(captureId) }
+            : undefined
         }
-        undoDonePending={undoDonePending}
-        undoDoneError={undoDoneError}
+        undoDonePending={undoDone.pending}
+        undoDoneError={undoDone.error}
         editable={!editingDisabled}
         editing={editing && !editingDisabled}
         editButtonProps={{ onClick: () => setEditing(true) }}
         closeEditButtonProps={{ onClick: () => setEditing(false) }}
         updatePending={pending}
         updateFormProps={{ onSubmit: submitKeepingInput(formAction) }}
-        deletePending={deletePending}
+        deletePending={remove.pending}
         deleteButtonProps={{ onClick: () => setConfirmingDelete(true) }}
       />
       <ConfirmDialog

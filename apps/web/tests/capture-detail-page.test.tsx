@@ -18,6 +18,8 @@ vi.mock("@/lib/api/capture", () => ({
   listCaptureMessagesFromApi: listCaptureMessagesFromApiMock,
 }));
 vi.mock("@/features/capture/actions", () => ({
+  acceptCaptureScenarioAction: vi.fn(),
+  unmarkScenarioDoneAction: vi.fn(),
   deleteCaptureAction: vi.fn(),
   getCaptureAction: vi.fn(),
   listCaptureMessagesAction: vi.fn(),

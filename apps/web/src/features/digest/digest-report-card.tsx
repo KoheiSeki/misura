@@ -2,10 +2,10 @@
 
 import type { DigestReportResponse } from "@misura/api-client";
 import Link from "next/link";
-import { type ReactNode, useState, useTransition } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { callAction } from "@/lib/api/call-action";
+import { useActionRunner } from "@/lib/api/use-action-runner";
 import { formatJstDueLabel } from "@/lib/date-time";
 
 import { retryDigestReportAction } from "./actions";
@@ -56,35 +56,16 @@ export function DigestReportCard({
   report: initialReport,
 }: DigestReportCardProps) {
   const [report, setReport] = useState(initialReport);
-  const [retryError, setRetryError] = useState<string | null>(null);
-  const [retrying, startTransition] = useTransition();
+  const retry = useActionRunner(retryDigestReportAction, setReport);
   const { error: pollingError } = useDigestPolling({
     report,
     onReport: setReport,
   });
-  const error = retryError ?? pollingError;
+  const error = retry.error ?? pollingError;
   const isDaily = report.kind === "daily";
   const periodLabel = isDaily
     ? formatPeriodStart(report.periodStart)
     : `${formatPeriodStart(report.periodStart)}からの一週間`;
-
-  function handleRetry() {
-    if (retrying) {
-      return;
-    }
-
-    setRetryError(null);
-    startTransition(async () => {
-      const result = await callAction(() => retryDigestReportAction(report.id));
-      if (result.status === "error") {
-        setRetryError(result.message);
-        return;
-      }
-      if (result.status === "success") {
-        setReport(result.data);
-      }
-    });
-  }
 
   return (
     <section aria-labelledby={`digest-${report.id}`}>
@@ -133,11 +114,11 @@ export function DigestReportCard({
             <Button
               type="button"
               variant="ghost"
-              onClick={handleRetry}
-              disabled={retrying}
+              onClick={() => retry.run(report.id)}
+              disabled={retry.pending}
               className="h-8 rounded-full px-3 text-sm text-primary hover:bg-soft hover:text-primary"
             >
-              {retrying ? "頼んでいます" : "もう一度作る"}
+              {retry.pending ? "頼んでいます" : "もう一度作る"}
             </Button>
           </div>
         ) : null}
