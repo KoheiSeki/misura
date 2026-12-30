@@ -82,7 +82,7 @@ class SdkClarificationClient:
             raise ClarificationProviderError() from error
 
 
-class ClarificationOutput(BaseModel):
+class _ClarificationOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")
     question: str
 
@@ -99,7 +99,7 @@ class LlmClarificationGenerator:
 
 def _clarification_text_from_output(raw: str) -> str:
     try:
-        question = ClarificationOutput.model_validate_json(raw).question
+        question = _ClarificationOutput.model_validate_json(raw).question
     except ValidationError:
         return CLARIFICATION_FALLBACK_TEXT
     return normalize_clarification_text(question)

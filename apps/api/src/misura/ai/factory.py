@@ -13,24 +13,60 @@ from misura.core.config import get_settings
 
 
 def build_capture_classifier() -> CaptureClassifier:
+    """記録を分類する部品を、設定に応じて作る。
+
+    Jev の API キーを見る。ほかの部品とは、提供元もキーも別なので、分類だけを本物にする
+    こともできる。
+
+    Returns:
+        API キーがあれば Jev の部品。空か、空白だけなら fake。fake は、評価データにある文
+        だけを分類し、ほかの文は、確信の低い chat にする(聞き返しになる)。
+    """
+
     if get_settings().jev_api_key.get_secret_value().strip():
         return JevCaptureClassifier()
     return FakeCaptureClassifier()
 
 
 def build_clarification_generator() -> ClarificationGenerator:
+    """聞き返しの文を作る部品を、設定に応じて作る。
+
+    Returns:
+        OpenAI の API キーがあれば LLM の部品。空か、空白だけなら、category ごとに決まった
+        文を返す fake。
+    """
+
     if get_settings().open_ai_api_key.get_secret_value().strip():
         return LlmClarificationGenerator()
     return FakeClarificationGenerator()
 
 
 def build_text_embedder() -> TextEmbedder:
+    """本文と検索語を embedding にする部品を、設定に応じて作る。
+
+    文を作る LLM とは別の、embedding 用の API キーを見る。提供元を、別々に選べるように
+    するため。
+
+    Returns:
+        API キーがあれば、提供元の API を呼ぶ部品。空か、空白だけなら fake。fake の
+        ベクトルは、意味の近さを表さないので、意味検索の質は確かめられない。
+    """
+
     if get_settings().open_ai_embedding_api_key.get_secret_value().strip():
         return ProviderTextEmbedder()
     return FakeTextEmbedder()
 
 
 def build_review_summarizer() -> ReviewSummarizer:
+    """ダイジェストの要約を作る部品を、設定に応じて作る。
+
+    聞き返しの生成と同じ、OpenAI の API キーを見る。
+
+    Returns:
+        API キーがあれば LLM の部品。空か、空白だけなら、件数だけから決まった文を作る
+        fake。どちらで作ったかは、保存する `summary_model` で見分けられる。
+    """
+
     if get_settings().open_ai_api_key.get_secret_value().strip():
         return LlmReviewSummarizer()
     return FakeReviewSummarizer()
