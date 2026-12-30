@@ -7,7 +7,6 @@ import type {
 } from "@misura/api-client";
 import {
   type FormEvent,
-  startTransition,
   useActionState,
   useCallback,
   useState,
@@ -17,6 +16,7 @@ import {
 import { ConfirmDialog } from "@/components/app/confirm-dialog";
 import { callAction } from "@/lib/api/call-action";
 import { formatJstTime } from "@/lib/date-time";
+import { submitKeepingInput } from "@/lib/submit-keeping-input";
 
 import {
   acceptCaptureScenarioAction,
@@ -142,14 +142,6 @@ export function CaptureDetailEditor({
   const showClarification = completed && Boolean(clarificationText);
   const canReply = showClarification;
   const visibleScenario = completed && !showClarification ? scenario : null;
-
-  // form の action に渡すと、失敗しても、送ったあとに React が欄を元に戻し、書いた内容が
-  // 消える。それを避けるため、onSubmit から送る
-  function handleUpdate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    startTransition(() => formAction(formData));
-  }
 
   function handleDelete() {
     setConfirmingDelete(false);
@@ -286,7 +278,7 @@ export function CaptureDetailEditor({
         editButtonProps={{ onClick: () => setEditing(true) }}
         closeEditButtonProps={{ onClick: () => setEditing(false) }}
         updatePending={pending}
-        updateFormProps={{ onSubmit: handleUpdate }}
+        updateFormProps={{ onSubmit: submitKeepingInput(formAction) }}
         deletePending={deletePending}
         deleteButtonProps={{ onClick: () => setConfirmingDelete(true) }}
       />

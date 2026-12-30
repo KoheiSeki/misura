@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  type FormEvent,
-  startTransition,
   useActionState,
   useCallback,
   useEffect,
@@ -11,6 +9,7 @@ import {
 } from "react";
 
 import { callAction } from "@/lib/api/call-action";
+import { submitKeepingInput } from "@/lib/submit-keeping-input";
 
 import { createCaptureAction } from "./actions";
 import { initialCreateCaptureActionState } from "./capture-action-state";
@@ -59,18 +58,10 @@ export function CaptureComposer() {
     return () => clearTimeout(timer);
   }, [idempotencyKeyManager, state]);
 
-  // form の action に渡すと、失敗しても、送ったあとに React が欄を空にし、書いた内容が
-  // 消える。それを避けるため、onSubmit から送る。成功したときは、上の effect で空にする
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    startTransition(() => formAction(formData));
-  }
-
   return (
     <CaptureComposerView
       ref={formRef}
-      onSubmit={handleSubmit}
+      onSubmit={submitKeepingInput(formAction)}
       pending={pending}
       fieldError={
         state.status === "error" ? state.fieldErrors?.rawText : undefined
