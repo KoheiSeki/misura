@@ -1,4 +1,3 @@
-from misura.ai.metrics import record_llm_call
 from misura.ai.scenario_details import ScenarioDetails
 
 
@@ -10,13 +9,10 @@ class FakeScenarioDetailsExtractor:
     """
 
     async def extract(self, text: str, *, category: str) -> ScenarioDetails:
-        """呼び出しを数えて、空の値を返す。
-
-        ほかの fake と同じく、AI を呼んだ回数をテストで確かめられるように、数える。
+        """何も読み取らず、空の値を返す。
 
         Returns:
             すべて既定値の値。
         """
 
-        record_llm_call()
         return ScenarioDetails()

@@ -163,10 +163,10 @@ class DigestService:
 
         if report.kind == DIGEST_KIND_DAILY:
             content = await self._build_daily_content(report)
-            return PreparedDigest(content=content)
+            return PreparedDigest(user_id=report.user_id, content=content)
         elif report.kind == DIGEST_KIND_WEEKLY:
             review = await self._build_weekly_review(report)
-            return PreparedDigest(review=review)
+            return PreparedDigest(user_id=report.user_id, review=review)
         raise ValueError(f"unknown digest kind: {report.kind}")
 
     async def complete_generated_report(

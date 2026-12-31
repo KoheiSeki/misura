@@ -11,7 +11,6 @@ from misura.ai.llm_classifier import (
     LlmCaptureClassifier,
     SdkClassificationClient,
 )
-from misura.ai.metrics import llm_call_count, reset_llm_call
 
 _QUESTION_VERSION = "capture-classify-v1"
 
@@ -106,11 +105,6 @@ def _completion(
     return CompletionResult(content=content, input_tokens=input_tokens, output_tokens=output_tokens)
 
 
-@pytest.fixture(autouse=True)
-def _reset_llm_calls() -> None:
-    reset_llm_call()
-
-
 async def test_reads_a_valid_json_output() -> None:
     client = _FakeModelClient(
         _completion('{"category":"shopping","confidence":0.82,"urgency":0.3}')
@@ -182,7 +176,7 @@ async def test_ignores_extra_fields_in_the_output() -> None:
     assert result.category == "note"
 
 
-async def test_records_tokens_and_llm_calls() -> None:
+async def test_records_tokens() -> None:
     client = _FakeModelClient(
         _completion('{"category":"chat","confidence":0.9,"urgency":0}', input_tokens=120)
     )
@@ -192,7 +186,6 @@ async def test_records_tokens_and_llm_calls() -> None:
     )
 
     assert result.usage == CallUsage(input_tokens=120, output_tokens=15)
-    assert llm_call_count() == 1
 
 
 async def test_missing_usage_from_a_local_server_does_not_crash() -> None:
@@ -213,15 +206,13 @@ async def test_missing_usage_from_a_local_server_does_not_crash() -> None:
     assert result.usage == CallUsage(input_tokens=None, output_tokens=None)
 
 
-async def test_reraises_a_classification_timeout_and_counts_the_call() -> None:
+async def test_reraises_a_classification_timeout() -> None:
     client = _FakeModelClient(ClassificationTimeoutError())
 
     with pytest.raises(ClassificationTimeoutError):
         await LlmCaptureClassifier(client).classify_capture(
             "牛乳を買う", question_version=_QUESTION_VERSION
         )
-
-    assert llm_call_count() == 1
 
 
 @pytest.mark.parametrize(

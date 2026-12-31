@@ -10,6 +10,7 @@ from misura.ai.factory import (
     build_scenario_details_extractor,
     build_text_embedder,
 )
+from misura.ai.usage import AI_OPERATION_EMBED_DOCUMENT
 from misura.db.session import session_scope
 from misura.jobs.job_logging import (
     job_context,
@@ -26,6 +27,7 @@ from misura.modules.captures.constants import (
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.service import CaptureService
 from misura.modules.profiles.repository import ProfileRepository
+from misura.modules.usage.recorder import DbAiCallRecorder
 
 
 def _service(session: AsyncSession) -> CaptureService:
@@ -56,7 +58,8 @@ async def process_capture_job(
 
     処理は、claim(processing にして commit)、AI の解析(DB の接続を持たない)、
     complete(結果を保存して commit)の順に進める。claim と complete は別の transaction
-    で、AI を待つ間は、接続も行ロックも持たない。claim できなかった job(世代違い、完了済み、
+    で、AI を待つ間は、接続も行ロックも持たない。AI の使用量は、呼ぶたびに、別の短い transaction
+    で残す。complete が失敗しても、使った分は消えない。claim できなかった job(世代違い、完了済み、
     別の job が処理中)と、complete で世代が合わなかった job は、何もせずに戻る。
 
     失敗したときは、別の session で後始末をする。最終試行なら、Capture を failed にして、
@@ -83,18 +86,22 @@ async def process_capture_job(
         if attempt > CAPTURE_PROCESSING_MAX_ATTEMPTS:
             return
 
-        embedder = build_text_embedder()
         try:
             async with session_scope() as session:
                 claimed = await _service(session).claim_capture(capture_id, processing_generation)
-            if claimed is None:
-                return
+                if claimed is None:
+                    return
+                recorder = DbAiCallRecorder(
+                    claimed.user_id,
+                    capture_id=claimed.capture_id,
+                    processing_generation=claimed.processing_generation,
+                )
 
             analyzer = CaptureAnalyzer(
-                classifier=build_capture_classifier(),
-                generator=build_clarification_generator(),
-                embedder=embedder,
-                extractor=build_scenario_details_extractor(),
+                classifier=build_capture_classifier(recorder),
+                generator=build_clarification_generator(recorder),
+                embedder=build_text_embedder(recorder, operation=AI_OPERATION_EMBED_DOCUMENT),
+                extractor=build_scenario_details_extractor(recorder),
             )
             analysis = await analyzer.analyze(claimed)
 

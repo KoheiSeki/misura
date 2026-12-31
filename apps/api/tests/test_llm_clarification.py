@@ -8,7 +8,6 @@ from openai import APITimeoutError, RateLimitError
 from misura.ai import classification
 from misura.ai.classification import CLARIFICATION_FALLBACK_TEXT, ClarificationProviderError
 from misura.ai.llm_clarification import LlmClarificationGenerator, SdkClarificationClient
-from misura.ai.metrics import llm_call_count, reset_llm_call
 from misura.modules.captures.constants import (
     CAPTURE_MESSAGE_ROLE_ASSISTANT,
     CAPTURE_MESSAGE_ROLE_USER,
@@ -64,16 +63,11 @@ class FakeAsyncOpenAI:
         if self._error is not None:
             raise self._error
         message = SimpleNamespace(content=self._result)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
-
-
-@pytest.fixture(autouse=True)
-def _reset_llm_calls() -> None:
-    reset_llm_call()
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
 
 
 @pytest.mark.asyncio
-async def test_llm_generator_returns_question_and_counts_the_call() -> None:
+async def test_llm_generator_returns_question() -> None:
     client = FakeModelClient(json.dumps({"question": "いつの予定ですか？"}))  # noqa: RUF001
 
     question = await LlmClarificationGenerator(client).generate_clarification(
@@ -83,7 +77,6 @@ async def test_llm_generator_returns_question_and_counts_the_call() -> None:
 
     assert question == "いつの予定ですか？"  # noqa: RUF001
     assert client.calls == [("牛乳", "shopping")]
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio
@@ -105,7 +98,6 @@ async def test_llm_generator_uses_fallback_for_invalid_output(raw: str) -> None:
     )
 
     assert question == CLARIFICATION_FALLBACK_TEXT
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio
@@ -125,8 +117,6 @@ async def test_llm_generator_reraises_provider_error() -> None:
         await LlmClarificationGenerator(
             FakeModelClient(ClarificationProviderError())
         ).generate_clarification("牛乳", category="shopping")
-
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio

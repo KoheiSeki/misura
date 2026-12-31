@@ -1,16 +1,24 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from importlib import import_module
+from types import SimpleNamespace
 from typing import Any
-from uuid import UUID, uuid7
+from uuid import UUID, uuid4, uuid7
 
 import pytest
 from arq import Retry
 
 job_module = import_module("misura.jobs.process_capture_job")
 
-_INPUT = object()
+_INPUT = SimpleNamespace(user_id=uuid4(), capture_id=uuid7(), processing_generation=3)
 _ANALYSIS = object()
+
+
+def _build(*args: object, **kwargs: object) -> object:
+    """AI の部品の代わり。渡された記録係は使わない。"""
+
+    del args, kwargs
+    return object()
 
 
 class _Scope:
@@ -107,10 +115,10 @@ class _Harness:
         monkeypatch.setattr(job_module, "ProfileRepository", lambda *, session: object())
         monkeypatch.setattr(job_module, "CaptureService", FakeService)
         monkeypatch.setattr(job_module, "CaptureAnalyzer", FakeAnalyzer)
-        monkeypatch.setattr(job_module, "build_capture_classifier", lambda: object())
-        monkeypatch.setattr(job_module, "build_clarification_generator", lambda: object())
-        monkeypatch.setattr(job_module, "build_scenario_details_extractor", lambda: object())
-        monkeypatch.setattr(job_module, "build_text_embedder", lambda: object())
+        monkeypatch.setattr(job_module, "build_capture_classifier", _build)
+        monkeypatch.setattr(job_module, "build_clarification_generator", _build)
+        monkeypatch.setattr(job_module, "build_scenario_details_extractor", _build)
+        monkeypatch.setattr(job_module, "build_text_embedder", _build)
         monkeypatch.setattr(
             job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
         )

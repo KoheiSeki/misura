@@ -1,4 +1,4 @@
-"""検索が、AI を待つ間、DB の接続を持たないことを確かめる。"""
+"""検索が、AI を待つ間と使用量を書く間、検索の session を開かないことを確かめる。"""
 
 import asyncio
 from collections.abc import AsyncGenerator
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from misura.ai.embedding import Embedding, EmbeddingProviderError
 from misura.ai.fake_embedder import FakeTextEmbedder
+from misura.ai.usage import AiCall, AiCallRecorder, AiOperation, track_ai_call
 from misura.api.dependencies import get_principal, get_user_session
 from misura.api.main import create_app
 from misura.auth.principal import Principal
@@ -38,11 +39,23 @@ class _Harness:
             yield object()
             harness.events.append("close")
 
+        class Recorder:
+            def __init__(self, user_id: UUID) -> None:
+                assert user_id == _USER_ID
+
+            async def record(self, call: AiCall) -> None:
+                harness.events.append(f"save {call.operation}")
+
         class Embedder:
+            def __init__(self, recorder: AiCallRecorder, *, operation: AiOperation) -> None:
+                self._recorder = recorder
+                self._operation: AiOperation = operation
+
             async def embed_text(self, text: str) -> Embedding:
-                harness.events.append("embed")
-                if error is not None:
-                    raise error
+                async with track_ai_call(self._recorder, operation=self._operation, model="test"):
+                    harness.events.append("embed")
+                    if error is not None:
+                        raise error
                 return await FakeTextEmbedder().embed_text(text)
 
         class Service:
@@ -59,6 +72,7 @@ class _Harness:
             yield object()
 
         monkeypatch.setattr(searcher_module, "session_scope", session_scope)
+        monkeypatch.setattr(router_module, "DbAiCallRecorder", Recorder)
         monkeypatch.setattr(router_module, "build_text_embedder", Embedder)
         monkeypatch.setattr(router_module, "_build_capture_service", lambda _session: Service())
         app = create_app()
@@ -81,7 +95,7 @@ def test_the_ai_is_called_before_the_session_is_opened(
 
     assert harness.search(mode) == 200
 
-    assert harness.events == ["embed", "open", "search", "close"]
+    assert harness.events == ["embed", "save embed_query", "open", "search", "close"]
     ((query, query_embedding),) = harness.calls
     assert (query.user_id, query.q, query.mode) == (_USER_ID, "牛乳", mode)
     assert query_embedding == asyncio.run(FakeTextEmbedder().embed_text("牛乳"))
@@ -101,4 +115,5 @@ def test_no_session_is_opened_when_the_ai_fails(monkeypatch: pytest.MonkeyPatch)
 
     assert harness.search("hybrid") == 500
 
-    assert harness.events == ["embed"]
+    # 失敗した呼び出しも、使用量に残す
+    assert harness.events == ["embed", "save embed_query"]

@@ -19,6 +19,7 @@ from misura.modules.digests.constants import (
 )
 from misura.modules.digests.repository import DigestRepository
 from misura.modules.digests.service import DigestService
+from misura.modules.usage.recorder import DbAiCallRecorder
 
 
 async def generate_digest_report_job(
@@ -35,7 +36,8 @@ async def generate_digest_report_job(
 
     1. `prepare_report` で、行と材料を読む(tx1)。行は変えず、commit して接続を返す
     2. `DigestComposer.compose` で、中身を組み立てる。session を持たないので、weekly の
-       LLM の要約を待つ間、DB 接続を握らない
+       LLM の要約を待つ間、DB 接続を握らない。LLM の使用量は、呼んだ直後に、別の短い
+       transaction で残す
     3. `complete_generated_report` で、`pending` の行を `ready` にする(tx2)
 
     capture と違い、tx1 は行を書かず、`processing` の状態も無い。失敗しても行は `pending`
@@ -75,7 +77,9 @@ async def generate_digest_report_job(
                 prepared = await service.prepare_report(report_id)
                 if prepared is None:
                     return
-            composer = DigestComposer(summarizer=build_review_summarizer())
+            composer = DigestComposer(
+                summarizer=build_review_summarizer(DbAiCallRecorder(prepared.user_id))
+            )
             completion = await composer.compose(prepared)
             async with session_scope() as session:
                 service = _service(session)

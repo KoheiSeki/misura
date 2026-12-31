@@ -5,7 +5,6 @@ from misura.ai.classification import (
     CAPTURE_CATEGORY_SHOPPING,
     CLARIFICATION_FALLBACK_TEXT,
 )
-from misura.ai.metrics import record_llm_call
 
 # chat と未知の category は、ここに無いので CLARIFICATION_FALLBACK_TEXT になる
 _QUESTIONS: dict[str, str] = {
@@ -18,5 +17,4 @@ _QUESTIONS: dict[str, str] = {
 
 class FakeClarificationGenerator:
     async def generate_clarification(self, text: str, *, category: str) -> str:
-        record_llm_call()
         return _QUESTIONS.get(category, CLARIFICATION_FALLBACK_TEXT)

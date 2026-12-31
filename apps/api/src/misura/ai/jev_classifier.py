@@ -14,32 +14,50 @@ from misura.ai.classification import (
     Classification,
     ClassificationTimeoutError,
 )
+from misura.ai.usage import AI_OPERATION_CLASSIFY, AiCallRecorder, track_ai_call
 from misura.core.config import get_settings
 
 JEV_MODEL = "jev-1.13.0"
 
 
 class JevCaptureClassifier:
+    """Jev の API を使う、`CaptureClassifier` の実装。
+
+    category と緊急度を、1 回の呼び出しで求める。
+    """
+
+    def __init__(self, recorder: AiCallRecorder | None = None) -> None:
+        """記録係を受け取る。
+
+        Args:
+            recorder: AI の呼び出しの記録係。None なら記録しない。
+        """
+
+        self._recorder = recorder
+
     async def classify_capture(self, text: str, *, question_version: str) -> Classification:
         async with AsyncTypeSafeClient(
             api_key=get_settings().jev_api_key.get_secret_value(),
             model=JEV_MODEL,
             retry=RetryPolicy(max_retries=0),
         ) as client:
+            questions = {
+                "category": Choice(
+                    instructions="次の一文を、許可された category のどれか1つに分類する。",
+                    criteria=CAPTURE_CATEGORY_CRITERIA,
+                ),
+                "urgency": Score(
+                    instructions="この一文の緊急度を0から1で採点する。",
+                    criteria=["急がない", "通常", "急ぐ"],
+                ),
+            }
             try:
-                result = await client.system_one(
-                    state=text,
-                    questions={
-                        "category": Choice(
-                            instructions="次の一文を、許可された category のどれか1つに分類する。",
-                            criteria=CAPTURE_CATEGORY_CRITERIA,
-                        ),
-                        "urgency": Score(
-                            instructions="この一文の緊急度を0から1で採点する。",
-                            criteria=["急がない", "通常", "急ぐ"],
-                        ),
-                    },
-                )
+                async with track_ai_call(
+                    self._recorder, operation=AI_OPERATION_CLASSIFY, model=JEV_MODEL
+                ) as tokens:
+                    result = await client.system_one(state=text, questions=questions)
+                    tokens.input_tokens = result.usage.input_tokens
+                    tokens.output_tokens = result.usage.output_tokens
                 category_answer: ChoiceAnswer | None = result.choices.get("category")
                 urgency_answer: ScoreAnswer | None = result.scores.get("urgency")
 

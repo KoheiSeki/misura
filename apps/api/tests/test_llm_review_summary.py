@@ -6,7 +6,6 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError, Rat
 from pydantic import SecretStr
 
 from misura.ai.llm_review_summary import LlmReviewSummarizer, SdkReviewClient
-from misura.ai.metrics import llm_call_count, reset_llm_call
 from misura.ai.review_summary import ReviewProviderError, WeeklyReviewInput
 from misura.modules.digests.content import WeeklyStats
 
@@ -74,23 +73,17 @@ class FakeAsyncOpenAI:
         if self._error is not None:
             raise self._error
         message = SimpleNamespace(content=self._result)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
-
-
-@pytest.fixture(autouse=True)
-def _reset_llm_calls() -> None:
-    reset_llm_call()
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
 
 
 @pytest.mark.asyncio
-async def test_llm_summarizer_returns_the_summary_and_counts_the_call() -> None:
+async def test_llm_summarizer_returns_the_summary() -> None:
     client = FakeModelClient(json.dumps({"summary": "先週は 3 件を終わらせました。"}))
 
     summary = await LlmReviewSummarizer(client).summarize_week(_REVIEW)
 
     assert summary == "先週は 3 件を終わらせました。"
     assert client.calls == [_REVIEW]
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio
@@ -100,15 +93,12 @@ async def test_llm_summarizer_returns_an_empty_summary_for_an_invalid_output(raw
     summary = await LlmReviewSummarizer(FakeModelClient(raw)).summarize_week(_REVIEW)
 
     assert summary == ""
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio
 async def test_llm_summarizer_reraises_a_provider_error() -> None:
     with pytest.raises(ReviewProviderError):
         await LlmReviewSummarizer(FakeModelClient(ReviewProviderError())).summarize_week(_REVIEW)
-
-    assert llm_call_count() == 1
 
 
 def test_llm_summarizer_reports_the_configured_model(monkeypatch: pytest.MonkeyPatch) -> None:

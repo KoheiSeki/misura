@@ -1,8 +1,9 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from importlib import import_module
+from types import SimpleNamespace
 from typing import Any
-from uuid import UUID, uuid7
+from uuid import UUID, uuid4, uuid7
 
 import pytest
 from arq import Retry
@@ -14,7 +15,7 @@ job_module = import_module("misura.jobs.generate_digest_report_job")
 # spec: 3 回目の失敗で failed にする
 _FINAL_ATTEMPT = 3
 
-_PREPARED = object()
+_PREPARED = SimpleNamespace(user_id=uuid4())
 _COMPLETION = object()
 
 
@@ -119,7 +120,7 @@ class _Harness:
         monkeypatch.setattr(job_module, "CaptureRepository", lambda session: object())
         monkeypatch.setattr(job_module, "DigestService", FakeService)
         monkeypatch.setattr(job_module, "DigestComposer", FakeComposer)
-        monkeypatch.setattr(job_module, "build_review_summarizer", lambda: object())
+        monkeypatch.setattr(job_module, "build_review_summarizer", lambda _recorder: object())
         monkeypatch.setattr(
             job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
         )

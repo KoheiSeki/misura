@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from misura.ai.factory import build_text_embedder
+from misura.ai.usage import AI_OPERATION_EMBED_QUERY
 from misura.api.dependencies import RateLimited, get_principal, get_user_session
 from misura.api.openapi import problem_responses
 from misura.api.rate_limits import AI_RETRY, CAPTURE_CREATE, DEFAULT, SEARCH
@@ -43,6 +44,7 @@ from misura.modules.captures.types import (
     UpdateCaptureCommand,
 )
 from misura.modules.profiles.repository import ProfileRepository
+from misura.modules.usage.recorder import DbAiCallRecorder
 
 router = APIRouter(prefix="/captures", tags=["captures"])
 
@@ -64,17 +66,22 @@ def _get_capture_service(
     return _build_capture_service(session)
 
 
-def _get_capture_searcher() -> CaptureSearcher:
+def _get_capture_searcher(principal: Principal = Depends(get_principal)) -> CaptureSearcher:
     """検索のための CaptureSearcher を組み立てる。
 
     リクエストの session(`get_user_session`)には依存させない。依存させると、AI を呼ぶ前に接続を
     取ってしまうため。session は、`CaptureSearcher` が AI の後に開く。
 
+    Args:
+        principal: 認証済みの利用者。検索語の embedding の使用量を、この利用者の分として残す。
+
     Returns:
         設定に合わせて選んだ embedder を持つ CaptureSearcher。
     """
 
-    return CaptureSearcher(build_text_embedder(), _build_capture_service)
+    recorder = DbAiCallRecorder(principal.user_id)
+    embedder = build_text_embedder(recorder, operation=AI_OPERATION_EMBED_QUERY)
+    return CaptureSearcher(embedder, _build_capture_service)
 
 
 def _build_capture_service(session: AsyncSession) -> CaptureService:

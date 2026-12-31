@@ -295,3 +295,46 @@ async def test_the_worker_role_sees_and_updates_every_users_rows(
     assert both == 2
     assert outbox == 4
     assert updated.rowcount == 1
+
+
+async def _insert_usage(connection, user_id: UUID) -> None:
+    await connection.execute(
+        text(
+            "INSERT INTO app.ai_usage_events (id, user_id, operation, model, outcome, trace_id) "
+            "VALUES (:id, :user_id, 'embed_query', 'test', 'succeeded', repeat('a', 32))"
+        ),
+        {"id": uuid7(), "user_id": user_id},
+    )
+
+
+@pytest.mark.integration
+async def test_a_user_reads_and_writes_only_their_own_ai_usage(
+    runtime_engine: AsyncEngine, users: Users
+) -> None:
+    async with runtime_engine.connect() as connection:
+        await _as_user(connection, users.b)
+        await _insert_usage(connection, users.b)
+        await _as_user(connection, users.a)
+        await _insert_usage(connection, users.a)
+        mine = await _count(connection, "ai_usage_events", users.a)
+        theirs = await _count(connection, "ai_usage_events", users.b)
+        with pytest.raises(DBAPIError, match="row-level security"):
+            await _insert_usage(connection, users.b)
+        await connection.rollback()
+
+    assert (mine, theirs) == (1, 0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "statement", ["UPDATE app.ai_usage_events SET model = 'x'", "DELETE FROM app.ai_usage_events"]
+)
+async def test_the_api_cannot_change_the_ai_usage(
+    runtime_engine: AsyncEngine, users: Users, statement: str
+) -> None:
+    # 使った量の記録なので、足すことしかできない
+    async with runtime_engine.connect() as connection:
+        await _as_user(connection, users.a)
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await connection.execute(text(statement))
+        await connection.rollback()

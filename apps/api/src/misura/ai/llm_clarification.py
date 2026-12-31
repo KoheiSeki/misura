@@ -17,7 +17,11 @@ from misura.ai.classification import (
     ClarificationProviderError,
     normalize_clarification_text,
 )
-from misura.ai.metrics import record_llm_call
+from misura.ai.usage import (
+    AI_OPERATION_CLARIFY,
+    AiCallRecorder,
+    track_ai_call,
+)
 from misura.core.config import get_settings
 
 _CATEGORY_LINES = "\n".join(
@@ -47,6 +51,20 @@ class ClarificationModelClient(Protocol):
 
 
 class SdkClarificationClient:
+    """OpenAI 互換の API に、聞き返しの文を要求する client。
+
+    接続先、キー、モデル、timeout は設定から読む。呼び出しのたびに SDK の client を作る。
+    """
+
+    def __init__(self, recorder: AiCallRecorder | None = None) -> None:
+        """記録係を受け取る。
+
+        Args:
+            recorder: AI の呼び出しの記録係。None なら記録しない。
+        """
+
+        self._recorder = recorder
+
     async def complete_json(self, *, text: str, category: str) -> str:
         client = AsyncOpenAI(
             api_key=get_settings().open_ai_api_key.get_secret_value(),
@@ -66,11 +84,17 @@ class SdkClarificationClient:
             },
         ]
         try:
-            completion = await client.chat.completions.create(
-                model=get_settings().open_ai_model,
-                messages=messages,
-                response_format={"type": "json_object"},
-            )
+            async with track_ai_call(
+                self._recorder, operation=AI_OPERATION_CLARIFY, model=get_settings().open_ai_model
+            ) as tokens:
+                completion = await client.chat.completions.create(
+                    model=get_settings().open_ai_model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                )
+                if completion.usage is not None:
+                    tokens.input_tokens = completion.usage.prompt_tokens
+                    tokens.output_tokens = completion.usage.completion_tokens
             content = completion.choices[0].message.content
             return content if content is not None else ""
         except (
@@ -92,7 +116,6 @@ class LlmClarificationGenerator:
         self._client = client or SdkClarificationClient()
 
     async def generate_clarification(self, text: str, *, category: str) -> str:
-        record_llm_call()
         raw = await self._client.complete_json(text=text, category=category)
         return _clarification_text_from_output(raw)
 
