@@ -1,6 +1,7 @@
 "use client";
 
 import { ErrorNotice } from "@/components/app/error-notice";
+import { useReportError } from "@/lib/use-report-error";
 
 /**
  * 画面全体が使えないときの、エラーの表示。画面の中央に、1 文と、読み直しの行動を出す。
@@ -9,11 +10,14 @@ import { ErrorNotice } from "@/components/app/error-notice";
  * 例外のときだけ。
  */
 export default function ErrorPage({
+  error,
   reset,
 }: {
-  error: Error;
+  error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useReportError(error);
+
   return (
     <div className="grid min-h-[60svh] place-items-center">
       <div className="w-full max-w-sm">
