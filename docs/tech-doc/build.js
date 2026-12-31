@@ -8,7 +8,7 @@ const THEME = { name: "Misura Tech", headFontFace: "Arial", bodyFontFace: "Arial
   accent3: "E08A1E", accent4: "5B6B82", accent5: "9FB3C8", accent6: "B23A48", hlink: "0E7C86", folHlink: "5B6B82" } };
 const NAVY = "17233A", TEAL = "0E7C86", SLATE = "5B6B82", LIGHT = "EEF2F6", LINE = "9FB3C8", RED = "B23A48", ORANGE = "E08A1E";
 const DOC = "Misura 技術資料";
-const DATE = process.env.DOC_DATE || "2026-12-28";
+const DATE = process.env.DOC_DATE || "2027-01-01";
 
 const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE"; // 13.33 x 7.5
@@ -114,6 +114,7 @@ const P0 = "全体像";
 const P3 = "第 3 部: rate limit(Redis)";
 const P4 = "第 4 部: 聞き返しへの返信(設計)";
 const P5 = "第 5 部: RLS(行レベルセキュリティ)";
+const P6 = "第 6 部: AI 使用量の上限";
 
 // 1 表紙(登録しない。最初に作る)
 const cover = () => {
@@ -126,7 +127,7 @@ const cover = () => {
   txt(DATE, { x: 1.2, y: 6.6, w: 11.5, h: 0.3, fontSize: 11, color: "9FB3C8" });
 };
 
-// 2 アジェンダ(登録した内容から、自動で作る)
+// 2 アジェンダ(登録した内容から、自動で作る)。2 段に組み、部の途中では段を変えない
 const agenda = () => {
   body("AGENDA", "アジェンダ");
   const parts = [];
@@ -135,24 +136,27 @@ const agenda = () => {
     if (!p) { p = { name: e.part, items: [] }; parts.push(p); }
     p.items.push({ n: p.items.length + 1, title: e.agenda, sub: e.sub, page: i + 3 });
   });
-  const total = parts.reduce((a, p) => a + p.items.length, 0);
-  const pitch = Math.min(0.5, (6.85 - 1.25 - parts.length * 0.4 - (parts.length - 1) * 0.12) / total); // 項目が増えたら、間隔と文字を詰める
-  const dense = pitch < 0.4, d = Math.min(0.38, pitch - 0.04);
-  let y = 1.25;
-  parts.forEach((p, pi) => {
-    if (pi > 0) y += 0.12;
-    txt(p.name, { x: 0.5, y, w: 12.33, h: 0.3, fontSize: dense ? 12.5 : 14, bold: true, color: TEAL, valign: "middle" });
-    box(SH.line, { x: 0.5, y: y + 0.32, w: 12.33, h: 0, line: { color: LINE, width: 0.75 } });
-    y += 0.38;
+  const HEAD = 0.4, GAP = 0.16, PITCH = 0.5, TOP = 1.3, W = 5.95;
+  const height = (p) => HEAD + p.items.length * PITCH + GAP;
+  const half = parts.reduce((a, p) => a + height(p), 0) / 2;
+  let used = 0, right = false, y = TOP;
+  parts.forEach((p) => {
+    // 部の真ん中が半分を過ぎたら、右の段に移る
+    if (!right && used + height(p) / 2 > half) { right = true; y = TOP; }
+    used += height(p);
+    const x = right ? 0.5 + W + 0.43 : 0.5;
+    txt(p.name, { x, y, w: W, h: 0.3, fontSize: 13, bold: true, color: TEAL, valign: "middle" });
+    box(SH.line, { x, y: y + 0.32, w: W, h: 0, line: { color: LINE, width: 0.75 } });
+    y += HEAD;
     p.items.forEach((it) => {
-      box(SH.ellipse, { x: 0.6, y: y + (pitch - d) / 2, w: d, h: d, fill: { color: NAVY }, line: { color: NAVY, width: 0 } });
-      txt(String(it.n), { x: 0.6, y: y + (pitch - d) / 2, w: d, h: d, fontSize: dense ? 9 : 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
-      txt(it.title, { x: 1.2, y, w: 4.6, h: pitch, fontSize: dense ? 12 : 14, bold: true, color: NAVY, valign: "middle" });
-      txt(it.sub, { x: 5.9, y, w: 6.1, h: pitch, fontSize: dense ? 10 : 11.5, color: SLATE, valign: "middle" });
-      txt("p." + it.page, { x: 12.1, y, w: 0.73, h: pitch, fontSize: dense ? 10 : 11.5, color: SLATE, align: "right", valign: "middle" });
-      y += pitch;
+      box(SH.ellipse, { x: x + 0.05, y: y + 0.1, w: 0.3, h: 0.3, fill: { color: NAVY }, line: { color: NAVY, width: 0 } });
+      txt(String(it.n), { x: x + 0.05, y: y + 0.1, w: 0.3, h: 0.3, fontSize: 10, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+      txt(it.title, { x: x + 0.5, y: y + 0.03, w: W - 1.1, h: 0.24, fontSize: 12.5, bold: true, color: NAVY, valign: "middle" });
+      txt(it.sub, { x: x + 0.5, y: y + 0.27, w: W - 0.5, h: 0.2, fontSize: 10, color: SLATE, valign: "middle" });
+      txt("p." + it.page, { x: x + W - 0.6, y: y + 0.03, w: 0.6, h: 0.24, fontSize: 11, color: SLATE, align: "right", valign: "middle" });
+      y += PITCH;
     });
-    y += 0.02;
+    y += GAP;
   });
 };
 
@@ -642,6 +646,94 @@ add(P5, "12. using と with check", "読む条件と、書く条件。他人の�
     [L("update の新しい値"), T("with check"), T("自分の行を、他人の user_id に書き換えると、エラー", BAD)],
   ], { x: 0.5, y: 4.2, w: 12.33, colW: [2.2, 3.0, 7.13], rowH: 0.36 });
   card(0.5, 6.1, 12.33, 0.8, "書き方の決まり", ["(select auth.uid()) と包むと、行ごとに呼ばず、1 回だけ評価される。to public にはせず、misura_runtime だけに効かせる"], SLATE, 11);
+});
+
+// 13 AI 使用量の上限: job が始めに数え、達していたら、翌月の予約に付け替える
+add(P6, "13. 上限で止める仕組み", "job が始めに回数を数え、達していたら、翌月の予約に付け替える", () => {
+  body("13. AI 使用量の上限", "AI の月の上限: 記録の整理だけを止め、翌月 1 日に自動で再開する", "上限は 1 人あたり月 3,000 回。job が、AI を呼ぶ前に数える。再開は outbox の配送時刻で行うので、専用の定期処理は無い");
+  const step = (x, y, w, h, color, head, text) => {
+    box(SH.rect, { x, y, w, h, fill: { color: "FFFFFF" }, line: { color, width: 1.5 } });
+    txt(head, { x: x + 0.1, y: y + 0.08, w: w - 0.2, h: 0.3, fontSize: 12, bold: true, color, valign: "middle" });
+    txt(text, { x: x + 0.1, y: y + 0.42, w: w - 0.2, h: h - 0.48, fontSize: 11, color: NAVY, valign: "top" });
+  };
+  const lbl = (t, x, y, w, color, align = "center") => txt(t, { x, y, w, h: 0.25, fontSize: 11, bold: true, color, align, valign: "middle" });
+  // 上段: いつもの流れ
+  step(0.5, 2.0, 2.0, 1.25, NAVY, "outbox_events", "配送待ちの行。available_at を過ぎた行だけが対象");
+  arrow(2.5, 2.62, 2.9, 2.62);
+  step(2.9, 2.0, 1.65, 1.25, SLATE, "relay", "5 秒ごとに読み、arq に入れる");
+  arrow(4.55, 2.62, 5.15, 2.62);
+  box(SH.rect, { x: 4.95, y: 1.6, w: 5.45, h: 3.4, fill: { type: "none" }, line: { color: TEAL, width: 1.25, dashType: "dash" } });
+  txt("process_capture_job の、最初の transaction", { x: 5.1, y: 1.63, w: 5.1, h: 0.32, fontSize: 11, bold: true, color: TEAL, valign: "middle" });
+  step(5.15, 2.0, 1.6, 1.25, TEAL, "1. claim", "pending か on_hold を processing に");
+  arrow(6.75, 2.62, 7.05, 2.62);
+  step(7.05, 2.0, 1.6, 1.25, TEAL, "2. 数える", "ai_usage_events の、今月の行");
+  arrow(8.65, 2.62, 8.95, 2.62);
+  box(SH.diamond, { x: 8.95, y: 2.0, w: 1.25, h: 1.25, fill: { color: LIGHT }, line: { color: NAVY, width: 1.5 } });
+  txt("上限?", { x: 8.95, y: 2.0, w: 1.25, h: 1.25, fontSize: 11, bold: true, color: NAVY, align: "center", valign: "middle" });
+  arrow(10.2, 2.62, 10.95, 2.62);
+  lbl("未満", 10.42, 2.32, 0.5, TEAL);
+  step(10.95, 2.0, 1.88, 1.25, TEAL, "3. AI で整理", "tx の外で呼ぶ。終われば completed");
+  // AI を呼ぶたびに残る記録。2 が数えるもの
+  arrow(11.89, 3.25, 11.89, 3.65);
+  step(10.95, 3.65, 1.88, 1.2, NAVY, "ai_usage_events", "AI を 1 回呼ぶごとに 1 行。2 が数える");
+  // 下段: 上限に達したとき
+  arrow(9.575, 3.25, 9.575, 3.65);
+  lbl("達した", 9.65, 3.32, 0.7, ORANGE, "left");
+  step(6.35, 3.65, 3.85, 1.2, ORANGE, "3'. 止める(hold_capture)", "記録: on_hold にし、世代を 1 つ進める\noutbox: 新しい世代の行を足す\n　available_at = 翌月 1 日 0 時");
+  arrow(6.35, 4.25, 1.5, 4.25, false);
+  arrow(1.5, 4.25, 1.5, 3.25);
+  lbl("翌月 1 日 0 時(利用者の timezone)まで、", 1.65, 3.68, 3.2, ORANGE, "left");
+  lbl("relay はこの行を拾わない", 1.65, 3.93, 3.2, ORANGE, "left");
+  // 処理ごとの扱い
+  txt("上限に達したとき、止まるのは 1 つだけ", { x: 0.5, y: 5.12, w: 12.33, h: 0.32, fontSize: 13, bold: true, color: NAVY, valign: "middle" });
+  [["記録の保存", "続ける", "本文は、いつでも保存できる", TEAL],
+   ["記録の整理", "止める", "返信と、やり直しの後の整理も。翌月 1 日に自動で行う", ORANGE],
+   ["週の振り返り", "続ける", "集計は、いつもどおり。要約の文だけ、定型文にする", TEAL],
+   ["検索", "続ける", "検索語の embedding も、回数には数える", TEAL]].forEach(([name, state, text, color], i) => {
+    const w = 2.94, x = 0.5 + i * (w + 0.19), y = 5.5;
+    box(SH.rect, { x, y, w, h: 1.3, fill: { color: LIGHT }, line: { color: LINE, width: 0.75 } });
+    txt(name, { x: x + 0.15, y: y + 0.12, w: 1.6, h: 0.32, fontSize: 13, bold: true, color: NAVY, valign: "middle" });
+    box(SH.roundRect, { x: x + w - 1.0, y: y + 0.14, w: 0.85, h: 0.28, fill: { color }, line: { color, width: 0 }, rectRadius: 0.14 });
+    txt(state, { x: x + w - 1.0, y: y + 0.14, w: 0.85, h: 0.28, fontSize: 11, bold: true, color: "FFFFFF", align: "center", valign: "middle" });
+    txt(text, { x: x + 0.15, y: y + 0.55, w: w - 0.3, h: 0.65, fontSize: 11.5, color: NAVY, valign: "top" });
+  });
+});
+
+// 14 時間の流れ: 記録の行と、outbox の 2 行が、上限から翌月までにどう変わるか
+add(P6, "14. 止まってから再開するまで", "記録と outbox の値の移り変わり。2 つの status の違い", () => {
+  body("14. AI 使用量の上限", "止まってから再開するまで: 記録と outbox の行の移り変わり", "例: 日本の利用者が、12 月 20 日に上限に達していたとき。記録の状態と、outbox の状態は、別の列");
+  const x0 = 3.3, xs = 4.75, xr = 9.9, x1 = 12.83; // 図の左端、止めた時、再開した時、右端
+  const row = (y, name, sub) => {
+    txt(name, { x: 0.5, y, w: 2.7, h: 0.27, fontSize: 12, bold: true, color: NAVY, valign: "middle" });
+    txt(sub, { x: 0.5, y: y + 0.27, w: 2.7, h: 0.23, fontSize: 10.5, color: SLATE, valign: "middle" });
+  };
+  const bar = (a, b, y, color, text, light) => {
+    box(SH.rect, { x: a + 0.03, y, w: b - a - 0.06, h: 0.5, fill: { color: light ? "FFFFFF" : color }, line: { color, width: 1.5, dashType: light ? "dash" : "solid" } });
+    txt(text, { x: a + 0.05, y, w: b - a - 0.1, h: 0.5, fontSize: 11, bold: true, color: light ? color : "FFFFFF", align: "center", valign: "middle" });
+  };
+  // 時刻の目盛り
+  [[xs, "12/20", "job が数えて、止める", ORANGE], [xr, "1/1 0:00", "relay が配送し、job が動く", TEAL]].forEach(([x, t, s, color]) => {
+    txt([B(t, { fontSize: 14, color, breakLine: true }), { text: s, options: { fontSize: 11, color: SLATE } }], { x: x - 1.4, y: 1.6, w: 2.8, h: 0.5, align: "center", valign: "middle" });
+    box(SH.line, { x, y: 2.15, w: 0, h: 2.62, line: { color, width: 1.5, dashType: "dash" } });
+  });
+  row(2.25, "captures.status", "記録の状態");
+  bar(x0, xs, 2.25, SLATE, "pending");
+  bar(xs, xr, 2.25, ORANGE, "on_hold(画面は、確認し続けない)");
+  bar(xr, 11.4, 2.25, TEAL, "processing");
+  bar(11.4, x1, 2.25, NAVY, "completed");
+  row(2.9, "processing_generation", "記録の世代");
+  bar(x0, xs, 2.9, SLATE, "1");
+  bar(xs, x1, 2.9, NAVY, "2");
+  row(3.55, "outbox: 世代 1 の行", "保存したときの予約");
+  bar(x0, xs, 3.55, SLATE, "published");
+  txt("この行の job が重複して届いても、世代が違うので、何もしない", { x: xs + 0.15, y: 3.55, w: 4.9, h: 0.5, fontSize: 11, color: SLATE, valign: "middle" });
+  row(4.2, "outbox: 世代 2 の行", "止めたときに足す、翌月の予約");
+  bar(xs, xr, 4.2, ORANGE, "pending(available_at = 1/1 0:00)", true);
+  bar(xr, x1, 4.2, SLATE, "published");
+  const w = 3.98, y = 5.0, h = 1.8;
+  card(0.5, y, w, h, "なぜ on_hold を足すのか", ["pending のままだと、画面が処理中と見なして、確認し続ける", "回復の job は processing だけを戻すので、on_hold に触れない"], ORANGE, 11.5);
+  card(0.5 + w + 0.195, y, w, h, "数えるのは、始めの 1 回だけ", ["1 件の途中では止めない。上限を数回超えることがある", "動くたびに数え直すので、早く届いても、また止まる"], TEAL, 11.5);
+  card(0.5 + (w + 0.195) * 2, y, w, h, "待っている間にできること", ["本文の編集。翌月、新しい本文で整理する", "削除。翌月の予約も、一緒に消える", "上限の設定を上げても、翌月まで動かない"], NAVY, 11.5);
 });
 
 const only = process.env.ONLY ? Number(process.env.ONLY) : 0; // 確認用: ページ番号を指定すると、そのスライドだけ作る

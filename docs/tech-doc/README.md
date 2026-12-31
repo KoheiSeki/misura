@@ -31,3 +31,5 @@ OUT=~/Desktop/tech-doc.pptx node build.js   # 出力先を変える
 第 3 部(rate limit と Redis)は、[docs/architecture/47-guide-rate-limit.md](../architecture/47-guide-rate-limit.md) の設計(3 と 10)と、実験の記録(9)から作った。数字(1.74 秒、0.41 秒、1 回の検査の時間)は、そこに出どころがある。設計を変えるときは、先にそちらを直す。
 
 第 5 部(RLS)は、[docs/architecture/43-guide-row-level-security.md](../architecture/43-guide-row-level-security.md) の 2(技術の説明)と 3(設計)から作った。設計を変えるときは、先にそちらを直す。
+
+第 6 部(AI 使用量の上限)は、[docs/architecture/55-guide-usage-limit.md](../architecture/55-guide-usage-limit.md) の 1 と 2 から作った。設計を変えるときは、先にそちらを直す。
