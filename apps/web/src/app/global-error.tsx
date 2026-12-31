@@ -2,6 +2,7 @@
 
 import "./globals.css";
 import { AppMark } from "@/components/app/app-mark";
+import { useReportError } from "@/lib/use-report-error";
 
 /**
  * 画面全体が壊れたときの、最後の表示。マーク、1 文、「もう一度読み込む」だけを出す。
@@ -11,11 +12,14 @@ import { AppMark } from "@/components/app/app-mark";
  * 読み込みは、レイアウトにあるので効かず、標準の書体になる)。
  */
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useReportError(error);
+
   return (
     <html lang="ja">
       <body className="m-0">

@@ -1,3 +1,4 @@
+import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
 
 import pkg from "./package.json" with { type: "json" };
@@ -19,4 +20,15 @@ const nextConfig: NextConfig = {
     ];
   },
 };
-export default nextConfig;
+
+export default withSentryConfig(nextConfig, {
+  silent: true,
+  telemetry: false,
+  // source map の送信は、デプロイのときに入れる
+  sourcemaps: { disable: true },
+  // 使わない部品を除く。除かないと、画面が読み込む JavaScript が 40 KB ほど増える
+  bundleSizeOptimizations: {
+    excludeTracing: true,
+    excludeDebugStatements: true,
+  },
+});
