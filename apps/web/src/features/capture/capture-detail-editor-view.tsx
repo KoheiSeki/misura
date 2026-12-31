@@ -7,7 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ROUTES } from "@/lib/routes";
 
-import { InlineError, SectionHeading, TEXT_BUTTON } from "./capture-detail-ui";
+import { InlineError } from "./inline-error";
+import { SectionHeading } from "./section-heading";
+import { TEXT_BUTTON } from "./text-button-class";
 import { CaptureReplyForm } from "./capture-reply-form";
 import { CaptureThread, type CaptureThreadMessageView } from "./capture-thread";
 

@@ -4,10 +4,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  OfflineBanner,
-  OfflineBannerView,
-} from "@/components/app/offline-banner";
+import { OfflineBanner } from "@/components/app/offline-banner";
+import { OfflineBannerView } from "@/components/app/offline-banner-view";
 
 describe("OfflineBannerView", () => {
   it("shows a one-line banner while offline", () => {

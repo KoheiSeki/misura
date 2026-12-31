@@ -1,22 +1,20 @@
 "use client";
 
 import type { DigestReportResponse } from "@misura/api-client";
-import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useActionRunner } from "@/lib/api/use-action-runner";
-import { formatJstDueLabel } from "@/lib/date-time";
 
 import { retryDigestReportAction } from "./actions";
+import { DailyDigestBody } from "./daily-digest-body";
 import {
-  type DailyDigestContent,
-  type WeeklyReviewContent,
   formatPeriodStart,
   parseDailyDigestContent,
   parseWeeklyReviewContent,
 } from "./digest-content";
 import { useDigestPolling } from "./use-digest-polling";
+import { WeeklyReviewBody } from "./weekly-review-body";
 
 const GENERATION_FAILED_MESSAGE = "作れませんでした。";
 
@@ -130,121 +128,5 @@ export function DigestReportCard({
         ) : null}
       </div>
     </section>
-  );
-}
-
-/** 形を読めなかった中身の代わりに出す一言。 */
-function UnreadableContent(): ReactNode {
-  return <p className="py-2 text-sm text-dusk">中身を表示できませんでした。</p>;
-}
-
-/**
- * 朝のダイジェストの件数と、今日やることの上位を、糸と節で出す。
- *
- * 件数は 1 行の文にして、数字を飾らない。緊急度の色分けはしない(仕様)。
- */
-function DailyDigestBody({
-  content,
-}: {
-  content: DailyDigestContent | null;
-}): ReactNode {
-  if (content === null) {
-    return <UnreadableContent />;
-  }
-
-  const { items } = content;
-
-  return (
-    <div>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm leading-6 text-dusk">
-        <span>{`期限が過ぎた ${content.overdueCount} 件`}</span>
-        <span>{`今日が期限 ${content.dueTodayCount} 件`}</span>
-        <span>{`昨日 ${content.doneYesterdayCount} 件完了`}</span>
-      </p>
-
-      {items.length === 0 ? (
-        <p className="mt-3 text-sm leading-6 text-dusk">
-          今日やることはありません。
-        </p>
-      ) : (
-        <ul className="relative mt-2" aria-label="今日やることの上位">
-          {items.map((item, index) => {
-            const threadClass =
-              items.length === 1
-                ? "hidden"
-                : index === 0
-                  ? "top-6 bottom-0"
-                  : index === items.length - 1
-                    ? "top-0 h-6"
-                    : "top-0 bottom-0";
-            return (
-              <li key={item.captureId} className="relative">
-                <span
-                  aria-hidden="true"
-                  className={`absolute left-[0.53rem] w-px bg-thread ${threadClass}`}
-                />
-                <Link
-                  href={`/captures/${item.captureId}`}
-                  className="group grid grid-cols-[1.15rem_4.6rem_minmax(0,1fr)] items-start gap-3 py-3 text-ink no-underline outline-none"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="relative z-10 mt-1.5 size-2 justify-self-center rounded-full bg-primary ring-4 ring-field transition-transform group-hover:scale-125 motion-reduce:transition-none"
-                  />
-                  {item.dueAt ? (
-                    <time
-                      dateTime={item.dueAt}
-                      className="pt-0.5 text-sm font-medium tabular-nums text-dusk"
-                    >
-                      {formatJstDueLabel(item.dueAt)}
-                    </time>
-                  ) : (
-                    <span className="pt-0.5 text-sm text-dusk">期限なし</span>
-                  )}
-                  <span className="line-clamp-2 text-[1.0625rem] leading-7 group-hover:text-primary group-focus-visible:rounded-md group-focus-visible:ring-2 group-focus-visible:ring-primary">
-                    {item.title}
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/**
- * 週次レビューの要約と集計を出す。
- *
- * 要約は読み物なので、見出しと同じ明朝で、行間を広めに組む。集計は、その下に
- * 静かな 1 行で添える。
- */
-function WeeklyReviewBody({
-  content,
-}: {
-  content: WeeklyReviewContent | null;
-}): ReactNode {
-  if (content === null) {
-    return <UnreadableContent />;
-  }
-
-  const { stats } = content;
-
-  return (
-    <div className="py-1">
-      <p className="max-w-[34em] text-[1.0625rem] leading-8 text-ink font-heading">
-        {content.summary}
-      </p>
-      <ul
-        className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm leading-6 text-dusk"
-        aria-label="先週の集計"
-      >
-        <li>{`記録 ${stats.capturedCount} 件`}</li>
-        <li>{`完了 ${stats.doneCount} 件`}</li>
-        <li>{`未完了 ${stats.openCount} 件`}</li>
-        <li>{`期限超過 ${stats.overdueCount} 件`}</li>
-      </ul>
-    </div>
   );
 }

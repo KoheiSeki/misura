@@ -1,7 +1,7 @@
 import type { CaptureMessageResponse } from "@misura/api-client";
 import type { ReactNode } from "react";
 
-import { SectionHeading } from "./capture-detail-ui";
+import { SectionHeading } from "./section-heading";
 
 /** やり取りの 1 件を、画面に出す形にしたもの。 */
 export type CaptureThreadMessageView = {

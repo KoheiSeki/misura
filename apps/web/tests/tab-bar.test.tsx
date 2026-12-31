@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { TabBarView } from "@/components/app/tab-bar";
+import { TabBarView } from "@/components/app/tab-bar-view";
 import { ROUTES } from "@/lib/routes";
 
 describe("TabBarView", () => {
