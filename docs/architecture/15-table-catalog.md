@@ -24,6 +24,7 @@ ER だけでは check、unique、index、権限が追いづらいため、table 
 | `app.capture_embeddings` | 検索用の embedding。本文から作り直せる派生データ | `20261107075656_capture_embeddings.sql` |
 | `app.capture_messages` | 記録に付いた、聞き返しと返信のやり取り | `20261228045220_capture_messages.sql` |
 | `app.outbox_events` | Worker への処理依頼の配送待ち | `20261026000500_capture_outbox.sql` |
+| `app.ai_usage_events` | AI の API を呼んだ記録。1 回で 1 行 | `20261230131140_ai_usage_events.sql` |
 
 
 参照のみ（定義しない）: `auth.users`
@@ -229,6 +230,34 @@ Capture の処理依頼を、arq へ配送するまでの待ち行列。Capture 
 - `ck_outbox_events__aggregate_type`、`ck_outbox_events__event_type`、`ck_outbox_events__processing_generation`、`ck_outbox_events__status`、`ck_outbox_events__request_id`(`^[A-Za-z0-9._-]{1,64}$`)、`ck_outbox_events__trace_id`(`^[a-f0-9]{32}$`)
 - index: `ix_outbox_events__pending_available`（`available_at`, `id`、`status = 'pending'` の行だけ）
 - 権限: `anon` / `authenticated` は不可。`hibi_runtime` は SELECT/INSERT/UPDATE/DELETE
+
+## `app.ai_usage_events`
+
+AI の API を 1 回呼ぶごとに 1 行。利用者ごとの使用量を数えるために残す。Worker(記録の処理、振り返り)と API(検索)が、AI を呼んだ直後に、専用の短い transaction で書く。処理が失敗しても残る。fake は記録しない。[50](./50-guide-ai-usage.md) の設計に従う。
+
+| 列 | 型 | NULL | 既定 | 説明 |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | NO | — | PK |
+| `user_id` | `uuid` | NO | — | AI を使った利用者。`app.profiles(user_id)` への FK。RLS の判定に使う |
+| `capture_id` | `uuid` | YES | — | 処理していた記録。検索と振り返りでは null。記録を消すと null になる |
+| `processing_generation` | `integer` | YES | — | 記録の処理の世代。検索と振り返りでは null |
+| `operation` | `text` | NO | — | `classify` / `clarify` / `extract_details` / `review_summary` / `embed_document` / `embed_query` |
+| `model` | `text` | NO | — | 呼んだモデルの名前 |
+| `outcome` | `text` | NO | — | API の呼び出しが例外なしに終わったか。`succeeded` / `failed` |
+| `input_tokens` | `integer` | YES | — | 入力のトークン数。失敗したときと、API が返さないときは null |
+| `output_tokens` | `integer` | YES | — | 出力のトークン数。embedding では、いつも null |
+| `request_id` | `text` | YES | — | リクエストの ID。定期バッチの処理では null([46](./46-guide-correlation-id.md)) |
+| `trace_id` | `text` | NO | — | 処理をまたいでつなぐ ID。ログと outbox の行と同じ値 |
+| `created_at` | `timestamptz` | NO | `now()` | 作成時刻。期間の区切りは、利用者の timezone で計算する |
+
+制約・付属物:
+
+- PK: `id`
+- FK: `user_id → app.profiles(user_id)` `ON DELETE CASCADE`、`capture_id → app.captures(id)` `ON DELETE SET NULL`(記録を消しても、使った事実は残す)
+- `ck_ai_usage_events__operation`、`ck_ai_usage_events__outcome`、`ck_ai_usage_events__input_tokens`(0 以上)、`ck_ai_usage_events__output_tokens`(0 以上)、`ck_ai_usage_events__request_id`、`ck_ai_usage_events__trace_id`
+- index: `ix_ai_usage_events__user_id_created_at`(利用者と期間で数える)、`ix_ai_usage_events__capture_id`(記録を消すときに、参照している行を探す)
+- 権限: `public` / `anon` / `authenticated` は不可。`misura_runtime` と `misura_worker` は SELECT/INSERT だけ
+- RLS: 有効。policy `ai_usage_events_owner`(`misura_runtime` に、`user_id = (select auth.uid())` の行だけ。[43](./43-guide-row-level-security.md))
 
 ## 関連
 
