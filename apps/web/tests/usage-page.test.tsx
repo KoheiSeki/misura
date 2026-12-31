@@ -96,11 +96,16 @@ describe("UsagePage", () => {
     expect(html).not.toContain('width=\"100%\"');
   });
 
-  it("does not claim that the AI stopped when the limit is passed", async () => {
-    const html = await render({ totalCount: 3010 });
+  it.each([
+    [2999, false],
+    [3000, true],
+    [3010, true],
+  ])("tells about the limit at %i of 3000 calls: %s", async (total, shown) => {
+    const html = await render({ totalCount: total });
 
-    expect(html).toContain("3,010 回 / 上限 3,000 回");
-    expect(html).not.toContain("上限に達しました");
+    expect(html.includes("今月の上限に達しました。来月 1 日に戻ります")).toBe(
+      shown,
+    );
   });
 
   it("shows an API failure without leaving the page", async () => {

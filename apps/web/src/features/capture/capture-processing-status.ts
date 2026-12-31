@@ -8,7 +8,8 @@ export function isCaptureProcessing(status: string): boolean {
  * 状態の文は、体言止めにする(説明調にしないため)。完了した記録には、何も出さない。
  *
  * @param status - 記録の状態。
- * @returns 処理中は「記録中」、失敗は「記録に失敗」。それ以外は `undefined`。
+ * @returns 処理中は「記録中」、失敗は「記録に失敗」、AI の月の上限で止めた記録は
+ *   「来月 1 日に整理」。それ以外は `undefined`。
  */
 export function captureStatusMessage(status: string): string | undefined {
   if (isCaptureProcessing(status)) {
@@ -16,6 +17,9 @@ export function captureStatusMessage(status: string): string | undefined {
   }
   if (status === "failed") {
     return "記録に失敗";
+  }
+  if (status === "on_hold") {
+    return "来月 1 日に整理";
   }
   return undefined;
 }

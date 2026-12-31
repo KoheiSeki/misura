@@ -1,6 +1,9 @@
 import Link from "next/link";
 
-import { captureStatusMessage } from "./capture-processing-status";
+import {
+  captureStatusMessage,
+  isCaptureProcessing,
+} from "./capture-processing-status";
 
 export type CaptureListItemView = {
   id: string;
@@ -19,7 +22,8 @@ type CaptureListProps = {
 /**
  * 記録のタイムライン。糸(縦の線)の上に、1 件ごとの節(点)を置く。
  *
- * 時刻は明朝で組む。処理中と失敗の状態は、補足の 1 語で出す(処理中は Primary)。
+ * 時刻は明朝で組む。処理中、失敗、上限での停止は、補足の短い言葉で出す
+ * (処理中だけ Primary)。
  *
  * @param props.items - 表示する記録。
  */
@@ -28,7 +32,6 @@ export function CaptureList({ items }: CaptureListProps) {
     <ul className="relative" aria-label="記録の一覧">
       {items.map((item) => {
         const statusMessage = captureStatusMessage(item.status);
-        const isFailed = item.status === "failed";
         return (
           <li key={item.id} className="relative">
             {item.dateLabel ? (
@@ -60,7 +63,7 @@ export function CaptureList({ items }: CaptureListProps) {
                 </span>
                 {statusMessage ? (
                   <span
-                    className={`mt-1 block text-[13px] ${isFailed ? "text-dusk" : "text-primary"}`}
+                    className={`mt-1 block text-[13px] ${isCaptureProcessing(item.status) ? "text-primary" : "text-dusk"}`}
                     aria-live="polite"
                   >
                     {statusMessage}

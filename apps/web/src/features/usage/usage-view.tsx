@@ -15,6 +15,9 @@ const countFormatter = new Intl.NumberFormat("ja-JP");
  * 使い始めの月は、どの棒も見えないほど短くなるため。棒は、同じ値が文字でも出ているので、
  * スクリーンリーダーには読ませない。
  *
+ * 上限に達したら、回数が戻る日も伝える。api が記録の整理を止める条件(上限ちょうどから)と
+ * 揃える。
+ *
  * @param props.usage - 今月の回数、内訳、上限。
  */
 export function UsageView({
@@ -45,6 +48,11 @@ export function UsageView({
         {countFormatter.format(usage.totalCount)} 回 / 上限{" "}
         {countFormatter.format(usage.limit)} 回
       </p>
+      {usage.totalCount >= usage.limit ? (
+        <p className="mt-2 text-[15px]">
+          今月の上限に達しました。来月 1 日に戻ります
+        </p>
+      ) : null}
       <h2 className="mt-8 border-b border-thread pb-1 font-heading text-lg">
         内訳
       </h2>
