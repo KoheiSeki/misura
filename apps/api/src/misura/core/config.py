@@ -23,6 +23,7 @@ class Settings(BaseSettings):
         ai_monthly_call_limit: 利用者 1 人が 1 か月に AI を呼べる回数の上限
             (`MISURA_AI_MONTHLY_CALL_LIMIT`)。全員同じ値で、既定は 3000。使用量の画面が、
             この値で割って割合を出すので、1 より小さい値は、起動時に失敗する。
+        sentry_dsn: エラーの送り先(`MISURA_SENTRY_DSN`)。空なら、Sentry に送らない。
     """
 
     model_config = SettingsConfigDict(
@@ -55,6 +56,8 @@ class Settings(BaseSettings):
     keyword_search_backend: Literal["scan", "stored_terms"] = "stored_terms"
 
     ai_monthly_call_limit: int = Field(default=3000, ge=1)
+
+    sentry_dsn: str = ""
 
     @property
     def allowed_jwt_algorithms(self) -> frozenset[str]:

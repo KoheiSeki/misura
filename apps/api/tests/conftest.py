@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from collections.abc import Iterator
 from typing import Any
 
@@ -7,6 +8,10 @@ import pytest
 import structlog
 from limits.aio.storage import MemoryStorage
 from log_helpers import LogReader
+
+# 開発者の .env.local に DSN があっても、テストのエラーを本物の Sentry に送らない。
+# api と worker の main は import のときに Sentry を初期化するので、misura より先に空にする
+os.environ["MISURA_SENTRY_DSN"] = ""
 
 from misura.api.dependencies import get_rate_limiter
 from misura.core.config import get_settings

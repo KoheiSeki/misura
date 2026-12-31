@@ -32,6 +32,7 @@ from misura.api.schemas import (
 from misura.auth.principal import Principal
 from misura.core.config import get_settings
 from misura.core.correlation import new_trace_id
+from misura.core.error_reporting import configure_error_reporting, tag_errors
 from misura.core.logging import configure_logging
 from misura.db.engine import dispose_engine, get_engine
 from misura.modules.captures.constants import CAPTURE_KEYWORD_BACKEND_STORED_TERMS
@@ -119,6 +120,7 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
         request.state.request_id = request_id
         request.state.trace_id = trace_id
         bind_contextvars(request_id=request_id, trace_id=trace_id)
+        tag_errors(request_id=request_id, trace_id=trace_id)
         started = time.perf_counter()
         status_code = HTTP_500_INTERNAL_SERVER_ERROR
 
@@ -218,4 +220,5 @@ def _route_template(request: Request) -> str | None:
 
 
 configure_logging(service="api")
+configure_error_reporting(service="api")
 app = create_app()
