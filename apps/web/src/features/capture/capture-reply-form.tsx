@@ -5,7 +5,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-import { InlineError } from "./capture-detail-ui";
+import { InlineError } from "./inline-error";
 import { CaptureSendButton } from "./capture-send-button";
 
 const REPLY_ERROR_ID = "capture-detail-reply-error";

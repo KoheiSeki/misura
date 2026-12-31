@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 
+import { NavRowStart } from "./nav-row-start";
+
 type NavRowProps = {
   label: string;
   sub?: string;
@@ -11,29 +13,6 @@ type NavRowProps = {
 };
 
 const ROW_CLASS = "flex min-h-14 items-center justify-between gap-3 py-3";
-
-function RowStart({
-  label,
-  sub,
-  icon: Icon,
-}: Pick<NavRowProps, "label" | "sub" | "icon">) {
-  return (
-    <span className="flex items-center gap-3">
-      {Icon ? (
-        <Icon
-          size={22}
-          strokeWidth={1.5}
-          aria-hidden="true"
-          className="shrink-0 text-ink"
-        />
-      ) : null}
-      <span className="grid gap-0.5">
-        <span className="text-[15px] text-ink">{label}</span>
-        {sub ? <span className="text-[13px] text-dusk">{sub}</span> : null}
-      </span>
-    </span>
-  );
-}
 
 /**
  * 設定などの一覧の 1 行。左にアイコン、名前と補足、右に値と `chevron-right`。
@@ -62,7 +41,7 @@ export function NavRow({
   if (!href) {
     return (
       <div aria-disabled="true" className={`${ROW_CLASS} opacity-50`}>
-        <RowStart label={label} sub={sub} icon={icon} />
+        <NavRowStart label={label} sub={sub} icon={icon} />
         {value ? <span className="text-[13px] text-dusk">{value}</span> : null}
       </div>
     );
@@ -70,7 +49,7 @@ export function NavRow({
 
   return (
     <Link href={href} className={`${ROW_CLASS} text-ink no-underline`}>
-      <RowStart label={label} sub={sub} icon={icon} />
+      <NavRowStart label={label} sub={sub} icon={icon} />
       <span className="flex items-center gap-1 text-dusk">
         {value ? <span className="text-[13px]">{value}</span> : null}
         <ChevronRight size={18} strokeWidth={1.5} aria-hidden="true" />
