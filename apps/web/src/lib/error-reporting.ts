@@ -21,7 +21,7 @@ const KEPT_INTEGRATIONS = new Set([
   "ContextLines",
 ]);
 
-const DATA_COLLECTION = {
+const DATA_COLLECTION: ExhaustiveDataCollection = {
   userInfo: false,
   cookies: false,
   httpHeaders: { request: false, response: false },
@@ -35,7 +35,7 @@ const DATA_COLLECTION = {
   hostName: false,
   stackFrameVariables: false,
   frameContextLines: 5,
-} satisfies ExhaustiveDataCollection;
+};
 
 /**
  * Sentry の初期化に渡す設定を作る。画面と server で、同じものを使う。
