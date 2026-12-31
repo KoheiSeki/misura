@@ -10,6 +10,7 @@ describe("ROUTES", () => {
     expect(ROUTES.views).toBe("/views");
     expect(ROUTES.digest).toBe("/views/digest");
     expect(ROUTES.settings).toBe("/settings");
+    expect(ROUTES.usage).toBe("/settings/usage");
     expect(ROUTES.account).toBe("/settings/account");
     expect(ROUTES.about).toBe("/settings/about");
     expect(ROUTES.login).toBe("/login");
