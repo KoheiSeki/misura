@@ -1,35 +1,12 @@
 import type { ReactNode } from "react";
 import type { MonthlyUsageResponse } from "@misura/api-client";
 
+import { formatDateKey } from "@/lib/date-time";
+
+import { UsageBar } from "./usage-bar";
 import { formatUsagePercent, usagePercent } from "./usage-percent";
 
 const countFormatter = new Intl.NumberFormat("ja-JP");
-
-// 日付だけの値なので、Date にせず、文字のまま読む。Date にすると、timezone で前の日になり得る
-function formatPeriodStart(periodStart: string): string {
-  const [, month, day] = periodStart.split("-").map(Number);
-  return `${month}月${day}日`;
-}
-
-// 長さが値で決まるので、SVG の属性で渡す。Tailwind のクラスでは、実行時の値を書けないため
-function UsageBar({
-  percent,
-  className,
-}: {
-  percent: number;
-  className: string;
-}): ReactNode {
-  return (
-    <svg aria-hidden="true" className={`block h-2.5 w-full ${className}`}>
-      <rect
-        width={`${percent}%`}
-        height="100%"
-        rx="2"
-        className="fill-primary"
-      />
-    </svg>
-  );
-}
 
 /**
  * 今月 AI を使った回数の表示。割合、上限との比の棒、回数、内訳を並べる。
@@ -55,7 +32,7 @@ export function UsageView({
   return (
     <>
       <p className="text-[13px] text-dusk">
-        今月 / {formatPeriodStart(usage.periodStart)}から
+        今月 / {formatDateKey(usage.periodStart)}から
       </p>
       <p className="mt-1 font-heading text-4xl leading-tight">
         {formatUsagePercent(usage.totalCount, usage.limit)}
