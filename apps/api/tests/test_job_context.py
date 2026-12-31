@@ -7,7 +7,7 @@ from log_helpers import LogReader
 from structlog.contextvars import bind_contextvars, clear_contextvars, get_contextvars
 
 from misura.core.correlation import Correlation, current_correlation
-from misura.jobs.job_logging import job_context
+from misura.jobs.job_context import job_context
 
 _TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 

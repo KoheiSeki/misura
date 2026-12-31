@@ -3,7 +3,8 @@ from typing import Any
 from arq.connections import ArqRedis
 
 from misura.db.session import session_scope
-from misura.jobs.job_logging import job_context, log_outbox_enqueue_failure
+from misura.jobs.job_context import job_context
+from misura.jobs.job_logging import log_outbox_enqueue_failure
 from misura.jobs.names import (
     GENERATE_DIGEST_REPORT_JOB_NAME,
     PROCESS_CAPTURE_JOB_NAME,

@@ -6,7 +6,8 @@ import structlog
 
 from misura.core.timezone import utc_now
 from misura.db.session import session_scope
-from misura.jobs.job_logging import job_context, log_job_failure
+from misura.jobs.job_context import job_context
+from misura.jobs.job_logging import log_job_failure
 from misura.jobs.names import RECOVER_STALLED_WORK_JOB_NAME
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.repository import DigestRepository

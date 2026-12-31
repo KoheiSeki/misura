@@ -24,6 +24,11 @@ def test_engine_options_check_a_pooled_connection_before_using_it() -> None:
     assert engine_options()["pool_pre_ping"] is True
 
 
+def test_engine_options_keep_the_values_out_of_the_errors() -> None:
+    # 付けないと、DB のエラーの文に、記録の本文が入り、ログに残る
+    assert engine_options()["hide_parameters"] is True
+
+
 def test_engine_options_keep_the_prepared_statement_caches_enabled() -> None:
     connect_args = engine_options().get("connect_args", {})
 

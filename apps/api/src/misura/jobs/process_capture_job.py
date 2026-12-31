@@ -12,8 +12,8 @@ from misura.ai.factory import (
 )
 from misura.ai.usage import AI_OPERATION_EMBED_DOCUMENT
 from misura.db.session import session_scope
+from misura.jobs.job_context import job_context
 from misura.jobs.job_logging import (
-    job_context,
     log_final_failure_not_recorded,
     log_job_failure,
     log_release_failure,

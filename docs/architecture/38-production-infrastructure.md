@@ -33,6 +33,7 @@ api の image は、`python:3.14.6-slim-bookworm` の 2 段(`uv sync --frozen --
 | `MISURA_OPEN_AI_API_KEY`、`_BASE_URL`、`_MODEL` | LLM |
 | `MISURA_OPEN_AI_EMBEDDING_API_KEY`、`_BASE_URL`、`_MODEL` | embedding |
 | `MISURA_KEYWORD_SEARCH_BACKEND` | 省略可。既定は `stored_terms`(戻すときだけ `scan`) |
+| `MISURA_SENTRY_DSN` | 省略可。空なら、Sentry に送らない([53](./53-guide-sentry-api-worker.md)) |
 | `MISURA_AI_MONTHLY_CALL_LIMIT` | 省略可。既定は `3000`(1 人の、月の AI の回数の上限。[52](./52-guide-usage-display.md)) |
 
 ほかに足すもの: worker の service、Redis、release の識別子(git の commit SHA。[09](./09-operations.md))、health check の経路(`/api/v1/health` は残す。`/health/live` と `/health/ready` は実装済み、2026-12-25。[44](./44-guide-health-endpoints.md)。`render.yaml` の `healthCheckPath` を替えるのは 6)。

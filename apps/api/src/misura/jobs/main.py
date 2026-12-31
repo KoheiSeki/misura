@@ -7,6 +7,7 @@ from arq.cron import CronJob
 from arq.worker import Function, func
 
 from misura.core.config import get_settings
+from misura.core.error_reporting import configure_error_reporting
 from misura.core.logging import configure_logging
 from misura.db.engine import dispose_engine, get_engine
 from misura.jobs.generate_digest_report_job import generate_digest_report_job
@@ -14,6 +15,7 @@ from misura.jobs.names import (
     GENERATE_DIGEST_REPORT_JOB_NAME,
     PROCESS_CAPTURE_JOB_NAME,
     RECOVER_STALLED_WORK_JOB_NAME,
+    RELAY_OUTBOX_EVENTS_JOB_NAME,
     RUN_DAILY_DIGEST_JOB_NAME,
 )
 from misura.jobs.process_capture_job import process_capture_job
@@ -26,6 +28,8 @@ from misura.modules.captures.constants import (
 from misura.modules.digests.constants import (
     DIGEST_GENERATION_MAX_ATTEMPTS,
 )
+
+configure_error_reporting(service="worker", excluded_jobs={RELAY_OUTBOX_EVENTS_JOB_NAME})
 
 
 async def startup(_ctx: dict[str, Any]) -> None:
