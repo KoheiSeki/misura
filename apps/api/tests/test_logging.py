@@ -137,3 +137,20 @@ def test_settings_are_read_from_the_environment(monkeypatch: pytest.MonkeyPatch)
     assert settings.environment == "production"
     assert settings.release == "deadbee"
     get_settings.cache_clear()
+
+
+def test_a_traceback_does_not_carry_the_values_of_variables(log_lines: LogReader) -> None:
+    # structlog の既定は、変数の値も出す。記録の本文や API キーが、ログに残る
+    def fail() -> None:
+        raw_text = "母の病院に電話する"
+        raise ValueError(len(raw_text))
+
+    try:
+        fail()
+    except ValueError:
+        structlog.get_logger("test").exception("failed")
+
+    (line,) = log_lines()
+    frame = line["exception"][0]["frames"][-1]
+    assert frame["name"] == "fail"
+    assert "母の病院" not in json.dumps(line, ensure_ascii=False)

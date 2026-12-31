@@ -61,6 +61,9 @@ def _shared_processors(service: str) -> list[Processor]:
     同じ項目を足すために、1 つのリストにする。JSON にする処理と、伏せ字、camelCase は、
     ここに入れない。前処理が終わった後の、出力の段階で行う。
 
+    traceback に、変数の値は出さない(`show_locals=False`)。structlog の既定は出すので、記録の本文や
+    API キーが、ログに残る。
+
     設定の値は、ログの 1 行ごとではなく、この関数が呼ばれたときに、1 回だけ読む。設定の読み込みの
     失敗が、ログを出す最中ではなく、起動のときに分かるようにするため。
 
@@ -76,7 +79,9 @@ def _shared_processors(service: str) -> list[Processor]:
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
-        structlog.processors.dict_tracebacks,
+        structlog.processors.ExceptionRenderer(
+            structlog.tracebacks.ExceptionDictTransformer(show_locals=False)
+        ),
         partial(
             _add_static_fields,
             service=service,

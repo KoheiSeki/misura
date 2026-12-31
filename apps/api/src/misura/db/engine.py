@@ -38,6 +38,9 @@ def engine_options() -> dict[str, Any]:
     `pool_pre_ping` は、プールから接続を出すときに、生きていることを確かめる。プーラーや DB の
     再起動、idle の切断で、プールの接続が死んでいても、次の問い合わせが失敗しない。
 
+    `hide_parameters` は、DB のエラーの文から、SQL に渡した値を除く。付けないと、記録の本文が、
+    エラーのログに残る。
+
     prepared statement のキャッシュは、切らない。session モードでは使える。transaction モードに
     切り替える場合は、キャッシュの無効化と `NullPool` が要る
     (docs/architecture/41-guide-db-connection-for-pooler.md の 2-5)。
@@ -46,7 +49,13 @@ def engine_options() -> dict[str, Any]:
         `create_async_engine(url, **options)` に、そのまま渡せる辞書。
         呼び出しのたびに、新しい辞書を返す。
     """
-    return {"echo": False, "pool_size": 2, "max_overflow": 3, "pool_pre_ping": True}
+    return {
+        "echo": False,
+        "hide_parameters": True,
+        "pool_size": 2,
+        "max_overflow": 3,
+        "pool_pre_ping": True,
+    }
 
 
 async def dispose_engine() -> None:
