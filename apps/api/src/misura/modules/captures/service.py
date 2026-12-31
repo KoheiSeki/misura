@@ -22,6 +22,7 @@ from misura.modules.captures.constants import (
     CAPTURE_SEARCH_MODE_SEMANTIC,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
+    CAPTURE_STATUS_ON_HOLD,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
     CAPTURE_TERMS_TOKENIZER_VERSION,
@@ -194,9 +195,10 @@ class CaptureService:
         """Capture の処理を引き受け、AI の解析に必要な入力を返す。
 
         job の最初の transaction で呼ぶ。世代が違う場合と、完了済みか失敗済みの場合は、
-        何もせずに `None` を返す。pending から processing への更新(CAS)に成功した 1 回
-        だけが、入力を返す。ジョブの重複実行や再試行で、同じ Capture を二重に処理しない
-        ためで、CAS に負けたときは、入力を読まずに戻る。
+        何もせずに `None` を返す。pending か on_hold から processing への更新(CAS)に成功した
+        1 回だけが、入力を返す。on_hold を含めるのは、翌月の job が、止めていた処理を再開するため。
+        CAS にするのは、ジョブの重複実行や再試行で、同じ Capture を二重に処理しないため。負けた
+        ときは、入力を読まずに戻る。
 
         呼び出し側は、この transaction を AI の呼び出しの前に commit する。processing が
         他から見えるので、worker が落ちても、回復(`recover_stalled_work`)が拾える。
@@ -226,7 +228,7 @@ class CaptureService:
         is_started = await self._repository.update_processing_status(
             capture_id=capture_id,
             processing_generation=capture.processing_generation,
-            expected_statuses=(CAPTURE_STATUS_PENDING,),
+            expected_statuses=(CAPTURE_STATUS_PENDING, CAPTURE_STATUS_ON_HOLD),
             status=CAPTURE_STATUS_PROCESSING,
         )
         if not is_started:
@@ -547,6 +549,24 @@ class CaptureService:
             processing_generation=generation,
             expected_statuses=(CAPTURE_STATUS_PROCESSING,),
             status=CAPTURE_STATUS_PENDING,
+        )
+
+    async def hold_capture(self, capture_input: CaptureProcessingInput, *, until: datetime) -> None:
+        """引き受けた Capture の処理を止め、`until` に自動で再開させる。
+
+        AI の月の上限に達したとき、job が、`claim_capture` と同じ transaction で呼ぶ。
+        上限に達したかどうかは job が決め、ここでは判定しない。
+
+        Args:
+            capture_input: `claim_capture` が返した入力。
+            until: 再開する時刻。
+        """
+
+        await self._repository.hold_capture(
+            capture_id=capture_input.capture_id,
+            processing_generation=capture_input.processing_generation,
+            until=until,
+            outbox_id=uuid7(),
         )
 
     async def complete_capture(

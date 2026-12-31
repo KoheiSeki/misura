@@ -10,7 +10,7 @@ from misura.ai.usage import (
     AI_OPERATION_EXTRACT_DETAILS,
     AI_OPERATION_REVIEW_SUMMARY,
 )
-from misura.core.timezone import local_day_start, local_month_start, utc_now
+from misura.core.timezone import local_day_start, local_month_start, next_month_start, utc_now
 from misura.modules.profiles.repository import ProfileRepository
 from misura.modules.usage.repository import UsageRepository
 from misura.modules.usage.types import MonthlyUsage
@@ -58,7 +58,7 @@ class UsageService:
             user_id: 対象の利用者。
 
         Returns:
-            今月の内訳と上限。1 回も呼んでいなければ、回数はすべて 0。
+            今月の内訳と上限、回数が 0 に戻る時刻。1 回も呼んでいなければ、回数はすべて 0。
         """
 
         timezone = await self._profiles.get_timezone(user_id)
@@ -72,4 +72,5 @@ class UsageService:
             capture_count=sum(counts.get(operation, 0) for operation in _CAPTURE_OPERATIONS),
             digest_count=counts.get(AI_OPERATION_REVIEW_SUMMARY, 0),
             search_count=counts.get(AI_OPERATION_EMBED_QUERY, 0),
+            resets_at=local_day_start(next_month_start(period_start), timezone=timezone),
         )

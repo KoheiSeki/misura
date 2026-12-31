@@ -236,7 +236,7 @@ export const getCapture = <ThrowOnError extends boolean = false>(
  *
  * 記録の本文を更新する。
  *
- * 更新できるのは pending と failed の記録だけ。処理中と完了済みは 409。本文は
+ * 更新できるのは pending、on_hold、failed の記録だけ。処理中と完了済みは 409。本文は
  * 前後の空白を除いて 1 文字以上 2000 文字以下で、違反は 422。自分の記録でない、
  * または無ければ 404。
  */

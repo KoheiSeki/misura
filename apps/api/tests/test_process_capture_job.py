@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from importlib import import_module
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +13,7 @@ job_module = import_module("misura.jobs.process_capture_job")
 
 _INPUT = SimpleNamespace(user_id=uuid4(), capture_id=uuid7(), processing_generation=3)
 _ANALYSIS = object()
+_RESETS_AT = datetime(2026, 12, 31, 15, 0, tzinfo=UTC)
 
 
 def _build(*args: object, **kwargs: object) -> object:
@@ -42,6 +44,7 @@ class _Harness:
         complete_error: Exception | None = None,
         release_error: Exception | None = None,
         fail_error: Exception | None = None,
+        limit_reached: bool = False,
     ) -> None:
         self.events: list[str] = []
         self.scopes: list[_Scope] = []
@@ -51,6 +54,8 @@ class _Harness:
         self.calls: dict[str, tuple[Any, ...]] = {}
         self.logged: list[dict[str, Any]] = []
         self.unrecorded: list[dict[str, Any]] = []
+        # 今月の回数を調べた利用者と、そのときの scope の番号
+        self.usage_checks: list[tuple[UUID, int]] = []
         harness = self
 
         @asynccontextmanager
@@ -83,6 +88,9 @@ class _Harness:
                     raise claim_error
                 return claim_result
 
+            async def hold_capture(self, claimed: object, *, until: datetime) -> None:
+                record("hold", claimed, until)
+
             async def complete_capture(self, claimed: object, analysis: object) -> bool:
                 record("complete", claimed, analysis)
                 if complete_error is not None:
@@ -110,7 +118,16 @@ class _Harness:
                     raise analyze_error
                 return _ANALYSIS
 
+        class FakeUsageService:
+            async def get_monthly_usage(self, user_id: UUID) -> object:
+                harness.usage_checks.append((user_id, len(harness.scopes) - 1))
+                return SimpleNamespace(is_limit_reached=limit_reached, resets_at=_RESETS_AT)
+
         monkeypatch.setattr(job_module, "session_scope", session_scope)
+        # 実装前は、この名前が無い。raising=False にして、この機能の試験だけが落ちるようにする
+        monkeypatch.setattr(
+            job_module, "build_usage_service", lambda _session: FakeUsageService(), raising=False
+        )
         monkeypatch.setattr(job_module, "CaptureRepository", lambda *, session: object())
         monkeypatch.setattr(job_module, "ProfileRepository", lambda *, session: object())
         monkeypatch.setattr(job_module, "CaptureService", FakeService)
@@ -325,3 +342,39 @@ async def test_job_does_not_log_an_unrecorded_failure_when_marking_failed_succee
         await job_module.process_capture_job({"job_try": 3}, uuid7(), processing_generation=1)
 
     assert harness.unrecorded == []
+
+
+@pytest.mark.asyncio
+async def test_job_holds_the_capture_without_calling_the_ai_at_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, limit_reached=True)
+
+    await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=3)
+
+    assert harness.events == ["claim", "hold"]
+    assert harness.calls["hold"] == (_INPUT, _RESETS_AT)
+    # claim と同じ transaction。分けると、間に落ちたとき、processing のまま残る
+    assert len(harness.scopes) == 1
+    assert harness.scopes[0].committed is True
+
+
+@pytest.mark.asyncio
+async def test_job_checks_the_usage_of_the_owner_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = _Harness(monkeypatch)
+
+    await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=3)
+
+    assert harness.usage_checks == [(_INPUT.user_id, harness.scope_of["claim"])]
+
+
+@pytest.mark.asyncio
+async def test_job_does_not_check_the_usage_when_the_job_does_not_apply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _Harness(monkeypatch, claim_result=None, limit_reached=True)
+
+    await job_module.process_capture_job({"job_try": 1}, uuid7(), processing_generation=1)
+
+    assert harness.events == ["claim"]
+    assert harness.usage_checks == []

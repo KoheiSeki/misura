@@ -83,6 +83,7 @@ describe("Capture presentation", () => {
     ["pending", "記録中"],
     ["processing", "記録中"],
     ["failed", "記録に失敗"],
+    ["on_hold", "来月 1 日に整理"],
   ] as const)("shows Japanese status copy for %s captures", (status, copy) => {
     const html = renderToStaticMarkup(
       <CaptureList

@@ -21,6 +21,9 @@ CAPTURE_STATUS_PENDING = "pending"
 CAPTURE_STATUS_PROCESSING = "processing"
 CAPTURE_STATUS_COMPLETED = "completed"
 CAPTURE_STATUS_FAILED = "failed"
+# AI の月の上限に達したので、翌月まで処理を止めている状態。pending と分けるのは、画面が
+# pending を処理中と見なして、確認し続けるため
+CAPTURE_STATUS_ON_HOLD = "on_hold"
 
 CAPTURE_PROCESSING_MAX_ATTEMPTS = 3
 

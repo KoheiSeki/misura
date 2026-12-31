@@ -51,6 +51,7 @@ async def test_the_counts_are_grouped_for_the_screen() -> None:
 
     assert result == MonthlyUsage(
         period_start=date(2026, 12, 1),
+        resets_at=datetime(2026, 12, 31, 15, 0, tzinfo=UTC),
         limit=3000,
         capture_count=240,
         digest_count=4,
@@ -109,3 +110,41 @@ async def test_the_month_starts_at_midnight_in_the_timezone_of_the_user(
 
     assert result.period_start == period_start
     assert usage.queries == [(OWNER_ID, since)]
+
+
+@pytest.mark.parametrize(
+    ("now", "timezone", "resets_at"),
+    [
+        (_NOW, "Asia/Tokyo", datetime(2026, 12, 31, 15, 0, tzinfo=UTC)),
+        # 夏時間が終わる月。始まりは UTC-4 で、次の月の始まりは UTC-5
+        (
+            datetime(2026, 11, 1, 5, 0, tzinfo=UTC),
+            "America/New_York",
+            datetime(2026, 12, 1, 5, 0, tzinfo=UTC),
+        ),
+    ],
+)
+async def test_the_usage_resets_at_midnight_of_the_next_month(
+    now: datetime, timezone: str, resets_at: datetime
+) -> None:
+    service = _service(FakeUsageRepository(), timezone=timezone, now=now)
+
+    assert (await service.get_monthly_usage(OWNER_ID)).resets_at == resets_at
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ({}, False),
+        ({"classify": 2999}, False),
+        ({"classify": 3000}, True),
+        # 1 件の処理の途中で超えることがある
+        ({"classify": 3002}, True),
+        # 内訳ではなく、検索と要約も足した合計で決める
+        ({"classify": 2000, "embed_query": 999, "review_summary": 1}, True),
+    ],
+)
+async def test_the_limit_is_reached_by_the_total(counts: dict[str, int], expected: bool) -> None:
+    usage = await _service(FakeUsageRepository(counts)).get_monthly_usage(OWNER_ID)
+
+    assert usage.is_limit_reached is expected

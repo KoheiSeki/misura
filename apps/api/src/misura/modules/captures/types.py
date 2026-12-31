@@ -13,7 +13,7 @@ class Capture:
         id: Capture の id。
         user_id: 所有者。
         raw_text: 生入力。trim 済み。
-        status: pending、processing、completed、failed のいずれか。
+        status: pending、processing、on_hold、completed、failed のいずれか。
         idempotency_key: 作成時の冪等キー。API には出さない。
         request_hash: 作成時の本文から求めた hash。API には出さない。
         processing_generation: 処理の世代。retry のたびに 1 増える。

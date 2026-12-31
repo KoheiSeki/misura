@@ -263,6 +263,33 @@ describe("CaptureListPager polling", () => {
   });
 });
 
+describe("captures on hold", () => {
+  afterEach(cleanup);
+
+  // 上限で止めた記録は、翌月まで変わらない。確認し続けると、無駄な通信になる
+  it("is not treated as processing", () => {
+    expect(isCaptureProcessing("on_hold")).toBe(false);
+    expect(captureStatusMessage("on_hold")).toBe("来月 1 日に整理");
+  });
+
+  it("can still be edited, but not retried", () => {
+    render(
+      <CaptureDetailEditor
+        captureId="capture-1"
+        defaultValue="牛乳を買う"
+        initialStatus="on_hold"
+        timeLabel="18:00"
+      />,
+    );
+
+    expect(screen.getByText("来月 1 日に整理")).toBeTruthy();
+    expect(screen.getByLabelText("本文を編集")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "もう一度記録する" }),
+    ).toBeNull();
+  });
+});
+
 describe("CaptureDetailEditor polling", () => {
   beforeEach(() => {
     vi.useFakeTimers();

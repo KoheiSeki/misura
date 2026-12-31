@@ -20,6 +20,7 @@ from misura.modules.digests.constants import (
 )
 from misura.modules.digests.repository import DigestRepository
 from misura.modules.digests.service import DigestService
+from misura.modules.usage.factory import build_usage_service
 from misura.modules.usage.recorder import DbAiCallRecorder
 
 
@@ -40,6 +41,9 @@ async def generate_digest_report_job(
        LLM の要約を待つ間、DB 接続を握らない。LLM の使用量は、呼んだ直後に、別の短い
        transaction で残す
     3. `complete_generated_report` で、`pending` の行を `ready` にする(tx2)
+
+    tx1 で、利用者が今月 AI を呼んだ回数も数える。上限に達していたら、要約器を渡さず、要約の文を
+    定型文にする。振り返りそのものは、止めずに作る。
 
     capture と違い、tx1 は行を書かず、`processing` の状態も無い。失敗しても行は `pending`
     のままなので、戻す処理は要らず、再試行が tx1 から、そのままやり直す。arq は
@@ -78,9 +82,13 @@ async def generate_digest_report_job(
                 prepared = await service.prepare_report(report_id)
                 if prepared is None:
                     return
-            composer = DigestComposer(
-                summarizer=build_review_summarizer(DbAiCallRecorder(prepared.user_id))
+                usage = await build_usage_service(session).get_monthly_usage(prepared.user_id)
+            summarizer = (
+                None
+                if usage.is_limit_reached
+                else build_review_summarizer(DbAiCallRecorder(prepared.user_id))
             )
+            composer = DigestComposer(summarizer=summarizer)
             completion = await composer.compose(prepared)
             async with session_scope() as session:
                 service = _service(session)

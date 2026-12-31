@@ -6,9 +6,7 @@ from misura.api.openapi import problem_responses
 from misura.api.rate_limits import DEFAULT
 from misura.api.schemas import ApiResponse
 from misura.auth.principal import Principal
-from misura.core.config import get_settings
-from misura.modules.profiles.repository import ProfileRepository
-from misura.modules.usage.repository import UsageRepository
+from misura.modules.usage.factory import build_usage_service
 from misura.modules.usage.schemas import MonthlyUsageResponse
 from misura.modules.usage.service import UsageService
 
@@ -25,11 +23,7 @@ def _get_usage_service(session: AsyncSession = Depends(get_user_session)) -> Usa
         設定の上限を渡した UsageService。
     """
 
-    return UsageService(
-        usage=UsageRepository(session=session),
-        profiles=ProfileRepository(session=session),
-        monthly_limit=get_settings().ai_monthly_call_limit,
-    )
+    return build_usage_service(session)
 
 
 @router.get(
