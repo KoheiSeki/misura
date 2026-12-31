@@ -1,7 +1,8 @@
 from typing import Any
 
 from misura.db.session import session_scope
-from misura.jobs.job_logging import job_context, log_job_failure
+from misura.jobs.job_context import job_context
+from misura.jobs.job_logging import log_job_failure
 from misura.jobs.names import RUN_DAILY_DIGEST_JOB_NAME
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.repository import DigestRepository

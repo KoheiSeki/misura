@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from misura.ai.factory import build_review_summarizer
 from misura.ai.review_summary import ReviewProviderError
 from misura.db.session import session_scope
-from misura.jobs.job_logging import job_context, log_final_failure_not_recorded, log_job_failure
+from misura.jobs.job_context import job_context
+from misura.jobs.job_logging import log_final_failure_not_recorded, log_job_failure
 from misura.jobs.names import GENERATE_DIGEST_REPORT_JOB_NAME
 from misura.jobs.retry import retry_delay
 from misura.modules.captures.repository import CaptureRepository

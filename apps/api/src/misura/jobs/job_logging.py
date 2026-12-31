@@ -1,12 +1,8 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
 import structlog
-from structlog.contextvars import bind_contextvars, clear_contextvars
 
-from misura.core.correlation import bind_correlation, new_trace_id
 from misura.jobs.names import RECOVER_STALLED_WORK_JOB_NAME, RELAY_OUTBOX_EVENTS_JOB_NAME
 
 logger = structlog.get_logger(__name__)
@@ -120,20 +116,6 @@ def log_outbox_enqueue_failure(
         error_type=type(error).__name__,
         exc_info=(type(error), error, error.__traceback__),
     )
-
-
-@contextmanager
-def job_context(job_name: str, *, request_id: str | None, trace_id: str | None) -> Iterator[None]:
-    clear_contextvars()
-
-    try:
-        bind_contextvars(job_name=job_name)
-        bind_correlation(
-            request_id=request_id, trace_id=trace_id if trace_id is not None else new_trace_id()
-        )
-        yield
-    finally:
-        clear_contextvars()
 
 
 def _is_final_attempt(*, attempt: int, max_attempts: int) -> bool:
