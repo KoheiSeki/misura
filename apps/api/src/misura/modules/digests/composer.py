@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from uuid import UUID
 
 from misura.ai.review_summary import ReviewSummarizer, WeeklyReviewInput
 from misura.modules.digests.content import (
@@ -22,10 +23,12 @@ class PreparedDigest:
     `DigestComposer` が組み立てる。
 
     Attributes:
+        user_id: ダイジェストの持ち主。LLM の使用量を、この利用者の分として残すために使う。
         content: 作り終えた内容。daily のとき。weekly のときは None。
         review: 要約の材料(集計と完了の題)。weekly のとき。daily のときは None。
     """
 
+    user_id: UUID
     content: dict[str, object] | None = None
     review: WeeklyReviewInput | None = None
 

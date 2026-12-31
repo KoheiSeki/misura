@@ -134,12 +134,15 @@ async def _age(capture_id: UUID) -> None:
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, classifier: ObservingClassifier) -> None:
-    monkeypatch.setattr(job_module, "build_capture_classifier", lambda: classifier)
-    monkeypatch.setattr(job_module, "build_clarification_generator", FakeClarificationGenerator)
-    monkeypatch.setattr(
-        job_module, "build_scenario_details_extractor", FakeScenarioDetailsExtractor
-    )
-    monkeypatch.setattr(job_module, "build_text_embedder", FakeTextEmbedder)
+    replacements = {
+        "build_capture_classifier": classifier,
+        "build_clarification_generator": FakeClarificationGenerator(),
+        "build_scenario_details_extractor": FakeScenarioDetailsExtractor(),
+        "build_text_embedder": FakeTextEmbedder(),
+    }
+    for name, replacement in replacements.items():
+        # 記録係は受け取るだけで使わない
+        monkeypatch.setattr(job_module, name, lambda *_args, _part=replacement, **_kwargs: _part)
 
 
 @pytest.mark.integration

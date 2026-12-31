@@ -80,7 +80,7 @@ class FakeAsyncOpenAI:
         del kwargs
         if self._error is not None:
             raise self._error
-        return SimpleNamespace(data=[SimpleNamespace(embedding=self._result)])
+        return SimpleNamespace(data=[SimpleNamespace(embedding=self._result)], usage=None)
 
 
 @pytest.fixture(autouse=True)

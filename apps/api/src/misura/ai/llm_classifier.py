@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field, ValidationError
 from pydantic.config import ConfigDict
 
 from misura.ai.classification import CallUsage, Classification, ClassificationTimeoutError
-from misura.ai.metrics import record_llm_call
 from misura.core.config import get_settings
 
 CAPTURE_LLM_CLASSIFY_PROMPT_VERSION = "capture-llm-classify-v1"
@@ -222,8 +221,8 @@ class LlmCaptureClassifier:
     async def classify_capture(self, text: str, *, question_version: str) -> Classification:
         """本文を LLM に 1 回送り、返ってきた JSON から分類を取り出す。
 
-        呼び出しは、要求の前に `record_llm_call()` で数える。要求が失敗しても数えるので、
-        障害の間に何回呼ぼうとしたかが残る。
+        評価だけが使うので、呼び出しを `AiCallRecorder` には渡さない。使った量は、戻り値の `usage`
+        から、評価のレポートに出る。
 
         応答が JSON として読めない、項目が足りない、範囲外のときは、再試行せず、
         category を `unknown`、confidence を 0、urgency を 0.0 にして返す。spec は、
@@ -247,8 +246,6 @@ class LlmCaptureClassifier:
         Raises:
             ClassificationTimeoutError: client が送出したものを、そのまま上げる。
         """
-
-        record_llm_call()
 
         result = await self._client.complete_json(text=text)
         output = _read_output(result.content)

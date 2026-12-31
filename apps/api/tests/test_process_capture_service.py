@@ -26,7 +26,6 @@ from misura.ai.embedding import (
 from misura.ai.fake_clarification import FakeClarificationGenerator
 from misura.ai.fake_classifier import FakeCaptureClassifier
 from misura.ai.fake_embedder import CAPTURE_EMBED_FAKE_MODEL, FakeTextEmbedder
-from misura.ai.metrics import llm_call_count, reset_llm_call
 from misura.ai.scenario_details import ScenarioDetails
 from misura.ai.tokens import tokenize_text
 from misura.modules.captures.analysis import (
@@ -410,7 +409,6 @@ async def test_process_capture_saves_classification_when_completed() -> None:
 
 @pytest.mark.asyncio
 async def test_process_capture_keeps_low_confidence_category_and_clarifies_route() -> None:
-    reset_llm_call()
     capture = _capture(raw_text="境界未満の牛乳")
     repository = FakeProcessCaptureRepository(capture)
 
@@ -422,21 +420,22 @@ async def test_process_capture_keeps_low_confidence_category_and_clarifies_route
     assert repository.capture.confidence == Decimal("0.69")
     assert repository.capture.clarification_text == "それはいつ買いますか？"  # noqa: RUF001
     assert repository.scenario is None
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio
 async def test_process_capture_does_not_generate_clarification_for_high_confidence() -> None:
-    reset_llm_call()
     capture = _capture()
     repository = FakeProcessCaptureRepository(capture)
 
-    await _service(repository, RecordingClassifier()).process_capture(capture.id, 1)
+    await _service(
+        repository,
+        RecordingClassifier(),
+        ScriptedGenerator(AssertionError("聞き返しを作ろうとした")),
+    ).process_capture(capture.id, 1)
 
     assert repository.capture is not None
     assert repository.capture.route == "shopping"
     assert repository.capture.clarification_text is None
-    assert llm_call_count() == 0
 
 
 @pytest.mark.asyncio
@@ -453,7 +452,6 @@ async def test_process_capture_proposes_scenario_for_confirmed_routes(
     route: str,
     amount: int | None,
 ) -> None:
-    reset_llm_call()
     capture = _capture(raw_text=raw_text)
     repository = FakeProcessCaptureRepository(capture)
 
@@ -466,7 +464,6 @@ async def test_process_capture_proposes_scenario_for_confirmed_routes(
     assert repository.scenario.status == CAPTURE_SCENARIO_STATUS_PROPOSED
     assert repository.scenario.title == raw_text
     assert repository.scenario.amount == amount
-    assert llm_call_count() == 0
 
 
 @pytest.mark.asyncio
@@ -514,7 +511,6 @@ async def test_process_capture_reraises_clarification_provider_error(source: str
 @pytest.mark.asyncio
 @pytest.mark.parametrize("output", ["", "あ" * 501])
 async def test_process_capture_stores_fallback_for_invalid_clarification(output: str) -> None:
-    reset_llm_call()
     capture = _capture()
     repository = FakeProcessCaptureRepository(capture)
 
@@ -530,7 +526,6 @@ async def test_process_capture_stores_fallback_for_invalid_clarification(output:
     assert repository.capture.category == "shopping"
     assert repository.capture.confidence == Decimal("0.69")
     assert repository.capture.clarification_text == CLARIFICATION_FALLBACK_TEXT
-    assert llm_call_count() == 0
 
 
 @pytest.mark.asyncio

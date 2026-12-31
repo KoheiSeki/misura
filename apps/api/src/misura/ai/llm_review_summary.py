@@ -12,8 +12,8 @@ from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ValidationError
 from pydantic.config import ConfigDict
 
-from misura.ai.metrics import record_llm_call
 from misura.ai.review_summary import ReviewProviderError, WeeklyReviewInput
+from misura.ai.usage import AI_OPERATION_REVIEW_SUMMARY, AiCallRecorder, track_ai_call
 from misura.core.config import get_settings
 
 # 題は本文を trim しただけのことがある。本文を丸ごと送らないよう、送る前にこの長さで切る
@@ -77,6 +77,15 @@ class SdkReviewClient:
     接続先、キー、モデル、timeout は設定から読む。呼び出しのたびに SDK の client を作る。
     """
 
+    def __init__(self, recorder: AiCallRecorder | None = None) -> None:
+        """記録係を受け取る。
+
+        Args:
+            recorder: AI の呼び出しの記録係。None なら記録しない。
+        """
+
+        self._recorder = recorder
+
     async def complete_json(self, *, review: WeeklyReviewInput) -> str:
         """集計と題を OpenAI 互換の API に送り、要約の JSON を、文字列のまま返す。
 
@@ -121,11 +130,19 @@ class SdkReviewClient:
             {"role": "user", "content": _format_review(review)},
         ]
         try:
-            completion = await client.chat.completions.create(
+            async with track_ai_call(
+                self._recorder,
+                operation=AI_OPERATION_REVIEW_SUMMARY,
                 model=get_settings().open_ai_model,
-                messages=messages,
-                response_format={"type": "json_object"},
-            )
+            ) as tokens:
+                completion = await client.chat.completions.create(
+                    model=get_settings().open_ai_model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                )
+                if completion.usage is not None:
+                    tokens.input_tokens = completion.usage.prompt_tokens
+                    tokens.output_tokens = completion.usage.completion_tokens
             content = completion.choices[0].message.content
             return content if content is not None else ""
         except (APITimeoutError, APIConnectionError, RateLimitError, InternalServerError) as error:
@@ -160,9 +177,6 @@ class LlmReviewSummarizer:
     async def summarize_week(self, review: WeeklyReviewInput) -> str:
         """集計と題を LLM に 1 回送り、返ってきた JSON から要約を取り出す。
 
-        呼び出しは、要求の前に `record_llm_call()` で数える。要求が失敗しても数えるので、
-        障害の間に何回 LLM を呼ぼうとしたかが、回数に残る。
-
         応答が JSON として読めない、または `summary` が文字列でないときは、再試行せず、
         空の文字列を返す。spec は、structured output の不正を再試行しないと決めている。
         空の文字列は、service の `normalize_summary` が定型文に置き換えるので、この
@@ -180,7 +194,6 @@ class LlmReviewSummarizer:
                 そのまま上げる。job が再試行する。
         """
 
-        record_llm_call()
         raw = await self._client.complete_json(review=review)
         return _summary_from_output(raw)
 

@@ -20,6 +20,7 @@ from misura.ai.embedding import (
     Embedding,
     EmbeddingProviderError,
 )
+from misura.ai.usage import AI_OPERATION_EMBED_DOCUMENT, AiCallRecorder, AiOperation, track_ai_call
 from misura.core.config import get_settings
 
 
@@ -62,6 +63,25 @@ class SdkEmbeddingClient:
     event loop で開いた別の接続(評価の pgroonga の接続など)を、止めてしまうことがあるため。
     """
 
+    def __init__(
+        self,
+        recorder: AiCallRecorder | None = None,
+        *,
+        operation: AiOperation = AI_OPERATION_EMBED_DOCUMENT,
+    ) -> None:
+        """記録係と、記録する処理の種類を受け取る。
+
+        `operation` は、呼ぶたびに変わらず、記録にしか使わない。`embed_text` の引数にすると、
+        記録をしない fake や評価まで受け取ることになるので、ここで受ける。
+
+        Args:
+            recorder: AI の呼び出しの記録係。None なら記録しない。
+            operation: 記録する処理の種類。本文か、検索語か。
+        """
+
+        self._recorder = recorder
+        self._operation: AiOperation = operation
+
     async def create_embedding(self, *, text: str, model: str, dimensions: int) -> list[float]:
         """本文を OpenAI 互換の API に 1 回送り、先頭のベクトルを返す。
 
@@ -91,9 +111,16 @@ class SdkEmbeddingClient:
             max_retries=0,
         ) as client:
             try:
-                response = await client.embeddings.create(
-                    model=model, input=text, dimensions=dimensions
-                )
+                async with track_ai_call(
+                    self._recorder,
+                    operation=self._operation,
+                    model=model,
+                ) as tokens:
+                    response = await client.embeddings.create(
+                        model=model, input=text, dimensions=dimensions
+                    )
+                    if response.usage is not None:
+                        tokens.input_tokens = response.usage.prompt_tokens
                 return list(response.data[0].embedding)
             except (
                 APITimeoutError,

@@ -17,8 +17,8 @@ from misura.ai.classification import (
     CAPTURE_CATEGORY_EXPENSE,
     CAPTURE_CATEGORY_REMINDER,
 )
-from misura.ai.metrics import record_llm_call
 from misura.ai.scenario_details import ScenarioDetails, ScenarioDetailsProviderError
+from misura.ai.usage import AI_OPERATION_EXTRACT_DETAILS, AiCallRecorder, track_ai_call
 from misura.core.config import get_settings
 
 logger = structlog.get_logger(__name__)
@@ -104,6 +104,15 @@ class ScenarioDetailsClient(Protocol):
 class SdkScenarioDetailsClient:
     """OpenAI の API に、予定の日時か、支出の金額の読み取りを要求する client。"""
 
+    def __init__(self, recorder: AiCallRecorder | None = None) -> None:
+        """記録係を受け取る。
+
+        Args:
+            recorder: AI の呼び出しの記録係。None なら記録しない。
+        """
+
+        self._recorder = recorder
+
     async def complete_json(self, *, text: str, category: str) -> str:
         """文をモデルに 1 回送り、応答の本文を、解釈せずに返す。
 
@@ -136,11 +145,19 @@ class SdkScenarioDetailsClient:
         ]
 
         try:
-            completion = await client.chat.completions.create(
+            async with track_ai_call(
+                self._recorder,
+                operation=AI_OPERATION_EXTRACT_DETAILS,
                 model=get_settings().open_ai_model,
-                messages=messages,
-                response_format={"type": "json_object"},
-            )
+            ) as tokens:
+                completion = await client.chat.completions.create(
+                    model=get_settings().open_ai_model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                )
+                if completion.usage is not None:
+                    tokens.input_tokens = completion.usage.prompt_tokens
+                    tokens.output_tokens = completion.usage.completion_tokens
             content = completion.choices[0].message.content
             return content if content is not None else ""
         except (
@@ -199,7 +216,6 @@ class LlmScenarioDetailsExtractor:
             ScenarioDetailsProviderError: timeout、接続失敗、429、5xx。
         """
 
-        record_llm_call()
         raw = await self._client.complete_json(text=text, category=category)
         return _details_from_output(raw, category=category)
 

@@ -1,4 +1,3 @@
-from misura.ai.metrics import record_llm_call
 from misura.ai.review_summary import REVIEW_SUMMARY_MODEL_FAKE, WeeklyReviewInput
 
 
@@ -14,9 +13,8 @@ class FakeReviewSummarizer:
     async def summarize_week(self, review: WeeklyReviewInput) -> str:
         """集計から、決まった形の短い要約を作る。LLM も network も使わない。
 
-        API キーが無い環境と、通常の pytest で、実 adapter の代わりに使う。呼び出しは、
-        実 adapter と同じく `record_llm_call()` で数える。週次レビューで LLM を何回
-        呼んだかを、fake のままテストで確かめられるようにするため。
+        API キーが無い環境と、通常の pytest で、実 adapter の代わりに使う。LLM を
+        呼ばないので、使用量は記録しない。
 
         同じ入力からは、いつも同じ文を返す。題は使わず、件数だけから作るので、要約の
         長さは常に上限より短く、`normalize_summary` で定型文に置き換わることはない。
@@ -28,8 +26,6 @@ class FakeReviewSummarizer:
         Returns:
             件数を埋め込んだ、1 文の要約。
         """
-
-        record_llm_call()
 
         stats = review.stats
         return (

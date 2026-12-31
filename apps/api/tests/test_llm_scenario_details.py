@@ -7,7 +7,6 @@ from openai import APITimeoutError, RateLimitError
 
 from misura.ai.fake_scenario_details import FakeScenarioDetailsExtractor
 from misura.ai.llm_scenario_details import LlmScenarioDetailsExtractor, SdkScenarioDetailsClient
-from misura.ai.metrics import llm_call_count, reset_llm_call
 from misura.ai.scenario_details import ScenarioDetails, ScenarioDetailsProviderError
 
 
@@ -45,7 +44,7 @@ class _AsyncOpenAI:
         if self._error is not None:
             raise self._error
         message = SimpleNamespace(content=self._result)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, fake: _AsyncOpenAI) -> None:
@@ -56,11 +55,6 @@ async def _extract(raw: str, category: str = "reminder") -> ScenarioDetails:
     return await LlmScenarioDetailsExtractor(_ModelClient(raw)).extract("本文", category=category)
 
 
-@pytest.fixture(autouse=True)
-def _reset_llm_calls() -> None:
-    reset_llm_call()
-
-
 @pytest.mark.asyncio
 async def test_the_day_and_the_time_are_read_from_the_answer() -> None:
     client = _ModelClient('{"date":"2026-11-13","time":"10:00"}')
@@ -69,7 +63,6 @@ async def test_the_day_and_the_time_are_read_from_the_answer() -> None:
 
     assert details == ScenarioDetails(due_date=date(2026, 11, 13), due_time=time(10, 0))
     assert client.calls == [("本文", "reminder")]
-    assert llm_call_count() == 1
 
 
 @pytest.mark.asyncio
