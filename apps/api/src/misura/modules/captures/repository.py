@@ -18,6 +18,7 @@ from misura.modules.captures.constants import (
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
+    CAPTURE_STATUS_ON_HOLD,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
 )
@@ -399,9 +400,10 @@ class CaptureRepository:
     async def update_capture(
         self, user_id: UUID, *, capture_id: UUID, raw_text: str
     ) -> Capture | None:
-        """所有者の本文を更新する。pending と failed の行だけが対象。
+        """所有者の本文を更新する。pending、on_hold、failed の行だけが対象。
 
-        更新できる状態を、UPDATE の条件に含める。処理中や完了済みの行は更新しない。
+        更新できる状態を、UPDATE の条件に含める。処理中や完了済みの行は更新しない。on_hold は
+        止めたままにし、翌月の job が、新しい本文を読む。
 
         Args:
             user_id: 所有者。
@@ -418,7 +420,9 @@ class CaptureRepository:
             .where(
                 CaptureModel.id == capture_id,
                 CaptureModel.user_id == user_id,
-                CaptureModel.status.in_([CAPTURE_STATUS_PENDING, CAPTURE_STATUS_FAILED]),
+                CaptureModel.status.in_(
+                    [CAPTURE_STATUS_PENDING, CAPTURE_STATUS_ON_HOLD, CAPTURE_STATUS_FAILED]
+                ),
             )
             .values(raw_text=raw_text, updated_at=func.now())
             .returning(CaptureModel)
@@ -550,6 +554,55 @@ class CaptureRepository:
 
         return _to_capture(row)
 
+    async def hold_capture(
+        self, *, capture_id: UUID, processing_generation: int, until: datetime, outbox_id: UUID
+    ) -> bool:
+        """処理中の Capture を on_hold にして、`until` に再開する予約を足す。
+
+        relay は `available_at` を過ぎた outbox だけを配送するので、`until` を入れた行を
+        足せば、再開のための定期処理は要らない。`processing_generation` を 1 増やし、
+        その世代の outbox を同じ transaction で足す。止める前の job が重複して届いても、
+        世代が合わず、何も変えない。
+
+        Args:
+            capture_id: Capture の id。
+            processing_generation: job の引数の処理世代。
+            until: 処理を再開する時刻。
+            outbox_id: 新しい outbox の id。
+
+        Returns:
+            止めたら True。processing でないか、世代が違えば False で、予約も足さない。
+        """
+
+        stmt = (
+            update(CaptureModel)
+            .where(
+                CaptureModel.id == capture_id,
+                CaptureModel.status == CAPTURE_STATUS_PROCESSING,
+                CaptureModel.processing_generation == processing_generation,
+            )
+            .values(
+                status=CAPTURE_STATUS_ON_HOLD,
+                processing_generation=CaptureModel.processing_generation + 1,
+                updated_at=func.now(),
+            )
+            .returning(CaptureModel)
+        )
+        row = await self._session.scalar(stmt)
+        if row is None:
+            return False
+
+        outbox = _processing_outbox(
+            outbox_id=outbox_id,
+            user_id=row.user_id,
+            capture_id=row.id,
+            processing_generation=row.processing_generation,
+            available_at=until,
+        )
+        self._session.add(outbox)
+        await self._session.flush()
+        return True
+
     async def recover_stalled_captures(
         self, *, stalled_before: datetime, outbox_id_factory: Callable[[], UUID]
     ) -> int:
@@ -567,7 +620,8 @@ class CaptureRepository:
 
         戻すのは `UPDATE ... RETURNING` の 1 回で、条件に合う行だけが変わる。回復が
         同時に 2 つ走っても、同じ行を 2 回戻すことはなく、outbox も行ごとに 1 件になる。
-        pending、completed、failed の行には触れない。
+        pending、on_hold、completed、failed の行には触れない。on_hold を戻すと、翌月を待たずに
+        AI を呼ぶため。
 
         Args:
             stalled_before: これより前に更新された processing の行を、止まったと見なす。
@@ -1198,12 +1252,17 @@ def _to_embedding(row: CaptureEmbeddingModel | None = None) -> Embedding | None:
 
 
 def _processing_outbox(
-    *, outbox_id: UUID, user_id: UUID, capture_id: UUID, processing_generation: int
+    *,
+    outbox_id: UUID,
+    user_id: UUID,
+    capture_id: UUID,
+    processing_generation: int,
+    available_at: datetime | None = None,
 ) -> OutboxModel:
     """Capture の処理を予約する outbox の行を作る。
 
-    記録を作るとき、再試行、止まった行の回復、聞き返しへの返信の 4 か所が、同じ種類の
-    予約を足す。種類の値(aggregate と event)を 1 か所にまとめ、どれかだけが違う値で
+    記録を作るとき、再試行、止まった行の回復、聞き返しへの返信、上限での停止の 5 か所が、
+    同じ種類の予約を足す。種類の値(aggregate と event)を 1 か所にまとめ、どれかだけが違う値で
     予約するのを防ぐ。session には足さない。呼び出し側が、ほかの行と一緒に add する。
 
     Args:
@@ -1211,6 +1270,7 @@ def _processing_outbox(
         user_id: 所有者。
         capture_id: 処理する Capture の id。
         processing_generation: 処理の世代。job は、この世代で動く。
+        available_at: 配送を始める時刻。None なら DB の既定値(今)が入り、すぐに配送される。
 
     Returns:
         session に足す前の outbox の行。
@@ -1223,4 +1283,5 @@ def _processing_outbox(
         aggregate_id=capture_id,
         event_type=CAPTURE_PROCESSING_REQUESTED,
         processing_generation=processing_generation,
+        available_at=available_at,
     )

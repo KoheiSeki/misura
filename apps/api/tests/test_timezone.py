@@ -3,7 +3,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from misura.core.timezone import local_day_start, local_month_start, to_local, zone_for
+from misura.core.timezone import (
+    local_day_start,
+    local_month_start,
+    next_month_start,
+    to_local,
+    zone_for,
+)
 
 
 def test_zone_for_returns_the_named_zone() -> None:
@@ -57,3 +63,18 @@ def test_local_day_start(day: date, timezone: str, expected: datetime) -> None:
 )
 def test_local_month_start(now: datetime, timezone: str, expected: date) -> None:
     assert local_month_start(now, timezone=timezone) == expected
+
+
+@pytest.mark.parametrize(
+    ("month_start", "expected"),
+    [
+        (date(2026, 11, 1), date(2026, 12, 1)),
+        # 年をまたぐ
+        (date(2026, 12, 1), date(2027, 1, 1)),
+        # 31 日の月と、28 日の月
+        (date(2027, 1, 1), date(2027, 2, 1)),
+        (date(2027, 2, 1), date(2027, 3, 1)),
+    ],
+)
+def test_next_month_start(month_start: date, expected: date) -> None:
+    assert next_month_start(month_start) == expected

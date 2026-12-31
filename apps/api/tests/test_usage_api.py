@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from fastapi.testclient import TestClient
@@ -20,6 +20,7 @@ class FakeUsageService:
         self.user_ids.append(user_id)
         return MonthlyUsage(
             period_start=date(2026, 12, 1),
+            resets_at=datetime(2026, 12, 31, 15, 0, tzinfo=UTC),
             limit=3000,
             capture_count=3,
             digest_count=0,

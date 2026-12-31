@@ -5,7 +5,7 @@ job(`process_capture_job`)を、本物の `session_scope()` と DB で動かし�
 """
 
 from collections.abc import AsyncGenerator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from importlib import import_module
 from uuid import UUID, uuid4, uuid7
@@ -26,10 +26,12 @@ from misura.jobs.recover_stalled_work import STALLED_AFTER, recover_stalled_work
 from misura.modules.captures.constants import (
     CAPTURE_PROCESSING_REQUESTED,
     CAPTURE_STATUS_COMPLETED,
+    CAPTURE_STATUS_ON_HOLD,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
 )
 from misura.modules.captures.repository import CaptureRepository
+from misura.modules.outbox.repository import OutboxRepository
 
 job_module = import_module("misura.jobs.process_capture_job")
 
@@ -283,3 +285,109 @@ async def test_a_failed_attempt_leaves_the_capture_pending_for_the_retry(
     _use(monkeypatch, ObservingClassifier())
     await job_module.process_capture_job({"job_try": 2}, capture_id, processing_generation=1)
     assert await _status(capture_id) == (CAPTURE_STATUS_COMPLETED, 1)
+
+
+async def _use_up_the_month(user_id: UUID) -> None:
+    """今月の上限ちょうどまで、AI を呼んだことにする。"""
+
+    factory = async_sessionmaker(get_engine(), expire_on_commit=False)
+    async with factory() as session:
+        await session.execute(
+            text(
+                "INSERT INTO app.ai_usage_events "
+                "(id, user_id, operation, model, outcome, trace_id) "
+                "SELECT gen_random_uuid(), :user_id, 'classify', 'test', 'succeeded', :trace_id "
+                "FROM generate_series(1, :count)"
+            ),
+            {
+                "user_id": user_id,
+                "trace_id": "a" * 32,
+                "count": get_settings().ai_monthly_call_limit,
+            },
+        )
+        await session.commit()
+
+
+async def _start_a_new_month(user_id: UUID) -> None:
+    """使用量を先々月に移して、今月はまだ 1 回も呼んでいない状態にする。"""
+
+    factory = async_sessionmaker(get_engine(), expire_on_commit=False)
+    async with factory() as session:
+        await session.execute(
+            text(
+                "UPDATE app.ai_usage_events SET created_at = created_at - interval '2 months' "
+                "WHERE user_id = :user_id"
+            ),
+            {"user_id": user_id},
+        )
+        await session.commit()
+
+
+@pytest.mark.integration
+async def test_a_capture_is_put_on_hold_until_the_next_month_at_the_limit(
+    monkeypatch: pytest.MonkeyPatch, capture_row: tuple[UUID, UUID]
+) -> None:
+    user_id, capture_id = capture_row
+    await _use_up_the_month(user_id)
+    classifier = ObservingClassifier(lambda: _status(capture_id))
+    _use(monkeypatch, classifier)
+
+    await job_module.process_capture_job({"job_try": 1}, capture_id, processing_generation=1)
+
+    assert classifier.observations == []
+    assert await _status(capture_id) == (CAPTURE_STATUS_ON_HOLD, 2)
+    factory = async_sessionmaker(get_engine(), expire_on_commit=False)
+    async with factory() as session:
+        available_at, next_month = (
+            await session.execute(
+                text(
+                    "SELECT o.available_at, "
+                    "(date_trunc('month', now() AT TIME ZONE p.timezone) + interval '1 month') "
+                    "AT TIME ZONE p.timezone "
+                    "FROM app.outbox_events o JOIN app.profiles p USING (user_id) "
+                    "WHERE o.aggregate_id = :id AND o.processing_generation = 2"
+                ),
+                {"id": capture_id},
+            )
+        ).one()
+        deliverable = await OutboxRepository(session).list_pending_outbox_events(limit=1000)
+    assert available_at == next_month
+    assert available_at > datetime.now(UTC)
+    # relay は、翌月まで、この予約を拾わない
+    assert (capture_id, 2) not in [
+        (event.aggregate_id, event.processing_generation) for event in deliverable
+    ]
+
+
+@pytest.mark.integration
+async def test_a_capture_on_hold_is_processed_by_the_job_of_the_next_month(
+    monkeypatch: pytest.MonkeyPatch, capture_row: tuple[UUID, UUID]
+) -> None:
+    user_id, capture_id = capture_row
+    await _use_up_the_month(user_id)
+    _use(monkeypatch, ObservingClassifier())
+    await job_module.process_capture_job({"job_try": 1}, capture_id, processing_generation=1)
+    await _start_a_new_month(user_id)
+
+    # 止める前の世代の job が重複して届いても、何もしない
+    await job_module.process_capture_job({"job_try": 1}, capture_id, processing_generation=1)
+    assert await _status(capture_id) == (CAPTURE_STATUS_ON_HOLD, 2)
+
+    await job_module.process_capture_job({"job_try": 1}, capture_id, processing_generation=2)
+    assert await _status(capture_id) == (CAPTURE_STATUS_COMPLETED, 2)
+
+
+@pytest.mark.integration
+async def test_recover_stalled_work_leaves_a_capture_on_hold(
+    monkeypatch: pytest.MonkeyPatch, capture_row: tuple[UUID, UUID]
+) -> None:
+    # 回復が動かすと、翌月を待たずに AI を呼ぶ
+    user_id, capture_id = capture_row
+    await _use_up_the_month(user_id)
+    _use(monkeypatch, ObservingClassifier())
+    await job_module.process_capture_job({"job_try": 1}, capture_id, processing_generation=1)
+    await _age(capture_id)
+
+    await recover_stalled_work({})
+
+    assert await _status(capture_id) == (CAPTURE_STATUS_ON_HOLD, 2)

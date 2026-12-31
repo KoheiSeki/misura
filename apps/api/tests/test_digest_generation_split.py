@@ -15,6 +15,7 @@ from misura.ai.review_summary import ReviewSummarizer
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.digests.composer import DigestCompletion, DigestComposer
 from misura.modules.digests.constants import DIGEST_KIND_DAILY, DIGEST_KIND_WEEKLY
+from misura.modules.digests.content import EMPTY_WEEK_SUMMARY, SUMMARY_FALLBACK_TEXT
 from misura.modules.digests.repository import DigestRepository
 from misura.modules.digests.service import DigestService
 
@@ -84,6 +85,25 @@ async def test_composing_an_empty_week_does_not_call_the_summarizer() -> None:
     )
 
     assert summarizer.calls == []
+    assert completion.summary_model is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("captured_count", "summary"), [(2, SUMMARY_FALLBACK_TEXT), (0, EMPTY_WEEK_SUMMARY)]
+)
+async def test_composing_a_weekly_report_without_a_summarizer_uses_a_fixed_text(
+    captured_count: int, summary: str
+) -> None:
+    # 今月の上限に達しているときは、要約器が無い。集計は、いつもどおり載せる
+    digests = FakeDigestRepository(report=_weekly_report(), captured_count=captured_count)
+    prepared = await _service(digests).prepare_report(_REPORT_ID)
+    assert prepared is not None
+
+    completion = await DigestComposer(summarizer=None).compose(prepared)
+
+    assert completion.content["summary"] == summary
+    assert completion.content["stats"]["capturedCount"] == captured_count  # type: ignore[index]
     assert completion.summary_model is None
 
 

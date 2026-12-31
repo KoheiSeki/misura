@@ -27,6 +27,7 @@ from misura.modules.captures.constants import (
 from misura.modules.captures.repository import CaptureRepository
 from misura.modules.captures.service import CaptureService
 from misura.modules.profiles.repository import ProfileRepository
+from misura.modules.usage.factory import build_usage_service
 from misura.modules.usage.recorder import DbAiCallRecorder
 
 
@@ -62,6 +63,10 @@ async def process_capture_job(
     で残す。complete が失敗しても、使った分は消えない。claim できなかった job(世代違い、完了済み、
     別の job が処理中)と、complete で世代が合わなかった job は、何もせずに戻る。
 
+    claim のあと、同じ transaction で、利用者が今月 AI を呼んだ回数を数える。上限に達していたら、
+    AI を呼ばずに、Capture を on_hold にして戻る。翌月 1 日に、新しい世代の job が再開する。
+    数えるのは始めの 1 回だけなので、処理の途中で、上限を数回超えることがある。
+
     失敗したときは、別の session で後始末をする。最終試行なら、Capture を failed にして、
     例外を再送出する。それ以外なら、Capture を同じ世代の pending に戻し(release)、
     `Retry` を送出する。戻さないと、再試行の claim が、processing の行に負けて何もしない。
@@ -88,8 +93,13 @@ async def process_capture_job(
 
         try:
             async with session_scope() as session:
-                claimed = await _service(session).claim_capture(capture_id, processing_generation)
+                service = _service(session)
+                claimed = await service.claim_capture(capture_id, processing_generation)
                 if claimed is None:
+                    return
+                usage = await build_usage_service(session).get_monthly_usage(claimed.user_id)
+                if usage.is_limit_reached:
+                    await service.hold_capture(claimed, until=usage.resets_at)
                     return
                 recorder = DbAiCallRecorder(
                     claimed.user_id,

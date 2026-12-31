@@ -21,6 +21,7 @@ from misura.modules.captures.constants import (
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
+    CAPTURE_STATUS_ON_HOLD,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
 )
@@ -387,6 +388,26 @@ async def test_update_capture_rejects_non_editable_status(
     stored = await repo.get_by_id(user_id, capture_id=capture.id)
     assert stored is not None
     assert stored.raw_text == "牛乳を買う"
+
+
+@pytest.mark.integration
+async def test_update_capture_accepts_a_capture_on_hold(session: AsyncSession) -> None:
+    user_id = uuid4()
+    await _insert_auth_user(session, user_id)
+    repo = CaptureRepository(session)
+    capture = await _create_capture(repo, user_id)
+    await session.execute(
+        update(CaptureModel)
+        .where(CaptureModel.id == capture.id)
+        .values(status=CAPTURE_STATUS_ON_HOLD)
+    )
+
+    updated = await repo.update_capture(user_id, capture_id=capture.id, raw_text="更新後")
+
+    assert updated is not None
+    assert updated.raw_text == "更新後"
+    # 止めたまま。翌月の job が、新しい本文を読む
+    assert updated.status == CAPTURE_STATUS_ON_HOLD
 
 
 @pytest.mark.integration

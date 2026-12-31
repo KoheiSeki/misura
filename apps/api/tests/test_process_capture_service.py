@@ -39,6 +39,7 @@ from misura.modules.captures.constants import (
     CAPTURE_SCENARIO_STATUS_PROPOSED,
     CAPTURE_STATUS_COMPLETED,
     CAPTURE_STATUS_FAILED,
+    CAPTURE_STATUS_ON_HOLD,
     CAPTURE_STATUS_PENDING,
     CAPTURE_STATUS_PROCESSING,
     CAPTURE_TERMS_TOKENIZER_VERSION,
@@ -90,6 +91,20 @@ class FakeProcessCaptureRepository:
         self.embedding: Embedding | None = None
         self.embedding_lookups: list[tuple[UUID, str]] = []
         self.saved_terms: list[dict[str, object]] = []
+        self.holds: list[dict[str, object]] = []
+
+    async def hold_capture(
+        self, *, capture_id: UUID, processing_generation: int, until: datetime, outbox_id: UUID
+    ) -> bool:
+        del outbox_id
+        self.holds.append(
+            {
+                "capture_id": capture_id,
+                "processing_generation": processing_generation,
+                "until": until,
+            }
+        )
+        return True
 
     async def save_capture_terms(
         self,
@@ -744,6 +759,32 @@ async def test_claim_capture_returns_none_when_the_job_does_not_apply(
     service, _ = _parts(repository)
 
     assert await service.claim_capture(capture_id, 1) is None
+
+
+@pytest.mark.asyncio
+async def test_claim_capture_resumes_a_capture_on_hold() -> None:
+    # 翌月の job が、止めていた記録を引き受ける
+    capture = _capture(status=CAPTURE_STATUS_ON_HOLD, generation=2)
+    repository = FakeProcessCaptureRepository(capture)
+    service, _ = _parts(repository)
+
+    claimed = await service.claim_capture(capture.id, 2)
+
+    assert claimed is not None
+    assert repository.transitions == [(CAPTURE_STATUS_ON_HOLD, CAPTURE_STATUS_PROCESSING)]
+
+
+@pytest.mark.asyncio
+async def test_hold_capture_holds_the_claimed_generation_until_the_given_time() -> None:
+    repository = FakeProcessCaptureRepository(_capture())
+    service, _ = _parts(repository)
+    claimed = _input(processing_generation=3)
+
+    await service.hold_capture(claimed, until=NOW)
+
+    assert repository.holds == [
+        {"capture_id": claimed.capture_id, "processing_generation": 3, "until": NOW}
+    ]
 
 
 @pytest.mark.asyncio

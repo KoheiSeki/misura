@@ -17,6 +17,7 @@ _FINAL_ATTEMPT = 3
 
 _PREPARED = SimpleNamespace(user_id=uuid4())
 _COMPLETION = object()
+_SUMMARIZER = object()
 
 
 class _Scope:
@@ -61,6 +62,7 @@ class _Harness:
         prepare_error: Exception | None = None,
         compose_error: Exception | None = None,
         complete_error: Exception | None = None,
+        limit_reached: bool = False,
     ) -> None:
         self.events: list[str] = []
         self.scopes: list[_Scope] = []
@@ -69,6 +71,8 @@ class _Harness:
         self.open_sessions_during_compose: int | None = None
         self.logged: list[dict[str, Any]] = []
         self.unrecorded: list[dict[str, Any]] = []
+        self.usage_checks: list[UUID] = []
+        self.summarizers: list[object | None] = []
         harness = self
 
         @asynccontextmanager
@@ -104,8 +108,8 @@ class _Harness:
                 return True
 
         class FakeComposer:
-            def __init__(self, **kwargs: object) -> None:
-                del kwargs
+            def __init__(self, *, summarizer: object | None) -> None:
+                harness.summarizers.append(summarizer)
 
             async def compose(self, prepared_input: object) -> object:
                 harness.events.append("compose")
@@ -115,12 +119,21 @@ class _Harness:
                     raise compose_error
                 return _COMPLETION
 
+        class FakeUsageService:
+            async def get_monthly_usage(self, user_id: UUID) -> object:
+                harness.usage_checks.append(user_id)
+                return SimpleNamespace(is_limit_reached=limit_reached)
+
         monkeypatch.setattr(job_module, "session_scope", session_scope)
+        # 実装前は、この名前が無い。raising=False にして、この機能の試験だけが落ちるようにする
+        monkeypatch.setattr(
+            job_module, "build_usage_service", lambda _session: FakeUsageService(), raising=False
+        )
         monkeypatch.setattr(job_module, "DigestRepository", FakeDigestRepository)
         monkeypatch.setattr(job_module, "CaptureRepository", lambda session: object())
         monkeypatch.setattr(job_module, "DigestService", FakeService)
         monkeypatch.setattr(job_module, "DigestComposer", FakeComposer)
-        monkeypatch.setattr(job_module, "build_review_summarizer", lambda _recorder: object())
+        monkeypatch.setattr(job_module, "build_review_summarizer", lambda _recorder: _SUMMARIZER)
         monkeypatch.setattr(
             job_module, "log_job_failure", lambda **kwargs: self.logged.append(kwargs)
         )
@@ -289,3 +302,18 @@ async def test_job_does_not_log_an_unrecorded_failure_when_marking_failed_succee
         await job_module.generate_digest_report_job({"job_try": _FINAL_ATTEMPT}, uuid7())
 
     assert harness.unrecorded == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("limit_reached", "summarizer"), [(False, _SUMMARIZER), (True, None)])
+async def test_job_composes_without_the_summarizer_at_the_limit(
+    monkeypatch: pytest.MonkeyPatch, limit_reached: bool, summarizer: object | None
+) -> None:
+    harness = _Harness(monkeypatch, limit_reached=limit_reached)
+
+    await job_module.generate_digest_report_job({"job_try": 1}, uuid7())
+
+    assert harness.usage_checks == [_PREPARED.user_id]
+    assert harness.summarizers == [summarizer]
+    # 上限でも、振り返りそのものは作る
+    assert harness.events == ["prepare", "compose", "complete"]

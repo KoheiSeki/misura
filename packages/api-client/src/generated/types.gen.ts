@@ -126,8 +126,9 @@ export type CaptureMessageResponse = {
  *
  * 記録 1 件。
  *
- * status は pending、processing、completed、failed のいずれか。category、route、
- * urgency、confidence、policyVersion、questionVersion、processedAt は、処理が
+ * status は pending、processing、on_hold、completed、failed のいずれか。on_hold は、
+ * 今月の AI の上限に達したので、処理を止めている状態で、翌月 1 日に自動で再開する。
+ * category、route、urgency、confidence、policyVersion、questionVersion、processedAt は、処理が
  * 終わるまで null。clarificationText は、route が clarify で、答えを待つ聞き返しが
  * あるときだけ入る。返信を送ったあとの再処理の間と、聞き返しが 3 回に達したあとは、
  * route が clarify でも null。
@@ -467,7 +468,7 @@ export type ScenarioResponse = {
  *
  * 記録の本文の更新の入力。
  *
- * rawText は作成のときと同じ制約。更新できるのは pending と failed の記録だけ。
+ * rawText は作成のときと同じ制約。更新できるのは pending、on_hold、failed の記録だけ。
  */
 export type UpdateCaptureRequest = {
   /**

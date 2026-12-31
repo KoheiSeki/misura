@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -78,3 +78,19 @@ def local_month_start(now: datetime, *, timezone: str) -> date:
     """
 
     return to_local(now, timezone=timezone).date().replace(day=1)
+
+
+def next_month_start(month_start: date) -> date:
+    """次の月の 1 日を返す。
+
+    1 日に 32 日を足すと、どの長さの月からでも、必ず次の月の中に入る。その日付を 1 日に
+    戻すので、月の長さや年の境目で分岐しなくてよい。
+
+    Args:
+        month_start: 月の 1 日。1 日以外を渡すと、次の次の月になることがある。
+
+    Returns:
+        次の月の 1 日。
+    """
+
+    return (month_start + timedelta(days=32)).replace(day=1)

@@ -4,6 +4,7 @@ from uuid import UUID
 from misura.ai.review_summary import ReviewSummarizer, WeeklyReviewInput
 from misura.modules.digests.content import (
     EMPTY_WEEK_SUMMARY,
+    SUMMARY_FALLBACK_TEXT,
     build_weekly_content,
     normalize_summary,
 )
@@ -41,7 +42,8 @@ class DigestCompletion:
 
     Attributes:
         content: `jsonb` に保存できる、ダイジェストの内容。
-        summary_model: 要約に使ったモデル名。LLM を呼ばなかったとき(daily と、記録の無い週)は None。
+        summary_model: 要約に使ったモデル名。LLM を呼ばなかったとき
+            (daily、記録の無い週、AI の月の上限に達したとき)は None。
     """
 
     content: dict[str, object]
@@ -55,16 +57,24 @@ class DigestComposer:
     ので、要約を待つ間に、DB 接続や行ロックを握らない。
     """
 
-    def __init__(self, summarizer: ReviewSummarizer) -> None:
+    def __init__(self, summarizer: ReviewSummarizer | None) -> None:
+        """要約器を受け取る。
+
+        Args:
+            summarizer: weekly の要約器。None なら LLM を呼ばず、定型文を使う。AI の月の
+                上限に達したとき、job が None を渡す。
+        """
+
         self._summarizer = summarizer
 
     async def compose(self, prepared: PreparedDigest) -> DigestCompletion:
         """材料から保存する値を作る。要約が要るときだけ、LLM を 1 回呼ぶ。
 
         `content` があれば(daily)、そのまま返す。weekly で先週の記録が 1 件も無ければ、
-        要約の材料が無いので、LLM を呼ばず、定型文(`EMPTY_WEEK_SUMMARY`)にする。それ以外は
-        LLM を呼び、返った要約を `normalize_summary` に通す。空や長すぎるときは、再試行せず
-        定型文になる。LLM が失敗したときは、例外をそのまま投げる。再試行と失敗の扱いは、
+        要約の材料が無いので、LLM を呼ばず、定型文(`EMPTY_WEEK_SUMMARY`)にする。要約器が
+        無いときも、LLM を呼ばず、`SUMMARY_FALLBACK_TEXT` にする。集計は、いつもどおり載せる。
+        それ以外は LLM を呼び、返った要約を `normalize_summary` に通す。空や長すぎるときは、
+        再試行せず定型文になる。LLM が失敗したときは、例外をそのまま投げる。再試行と失敗の扱いは、
         呼び出し側(job)が決める。
 
         Args:
@@ -87,6 +97,10 @@ class DigestComposer:
 
         if review.stats.captured_count == 0:
             content = build_weekly_content(stats=review.stats, summary=EMPTY_WEEK_SUMMARY)
+            return DigestCompletion(content=content, summary_model=None)
+
+        if self._summarizer is None:
+            content = build_weekly_content(stats=review.stats, summary=SUMMARY_FALLBACK_TEXT)
             return DigestCompletion(content=content, summary_model=None)
 
         summary = await self._summarizer.summarize_week(review)
