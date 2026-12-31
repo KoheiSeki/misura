@@ -33,6 +33,9 @@ import type {
   GetHealthData,
   GetHealthErrors,
   GetHealthResponses,
+  GetMonthlyUsageData,
+  GetMonthlyUsageErrors,
+  GetMonthlyUsageResponses,
   GetProtectedResourceData,
   GetProtectedResourceErrors,
   GetProtectedResourceResponses,
@@ -538,5 +541,30 @@ export const getProtectedResource = <ThrowOnError extends boolean = false>(
   >({
     security: [{ scheme: "bearer", type: "http" }],
     url: "/api/v1/protected-resource",
+    ...options,
+  });
+
+/**
+ * Get Monthly Usage
+ *
+ * 自分が今月 AI を呼んだ回数を、内訳と上限を付けて返す。
+ *
+ * 今月は、利用者の timezone の 1 日 0 時から数える。1 回も呼んでいなければ、回数は
+ * すべて 0 で、404 にはしない。
+ */
+export const getMonthlyUsage = <ThrowOnError extends boolean = false>(
+  options?: Options<GetMonthlyUsageData, ThrowOnError>,
+): RequestResult<
+  GetMonthlyUsageResponses,
+  GetMonthlyUsageErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetMonthlyUsageResponses,
+    GetMonthlyUsageErrors,
+    ThrowOnError
+  >({
+    security: [{ scheme: "bearer", type: "http" }],
+    url: "/api/v1/usage",
     ...options,
   });

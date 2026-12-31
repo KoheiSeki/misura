@@ -38,6 +38,7 @@ from misura.modules.captures.constants import CAPTURE_KEYWORD_BACKEND_STORED_TER
 from misura.modules.captures.router import router as captures_router
 from misura.modules.digests.router import router as digests_router
 from misura.modules.profiles.service import get_owned_resource
+from misura.modules.usage.router import router as usage_router
 
 logger = structlog.get_logger(__name__)
 
@@ -185,6 +186,7 @@ def create_app(resource_lookup: ResourceLookup = _default_resource_lookup) -> Fa
     app.include_router(health_router)
     app.include_router(captures_router, prefix="/api/v1")
     app.include_router(digests_router, prefix="/api/v1")
+    app.include_router(usage_router, prefix="/api/v1")
     return app
 
 

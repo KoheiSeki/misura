@@ -44,6 +44,13 @@ export type ApiResponseHealthResponse = {
 };
 
 /**
+ * ApiResponse[MonthlyUsageResponse]
+ */
+export type ApiResponseMonthlyUsageResponse = {
+  data: MonthlyUsageResponse;
+};
+
+/**
  * ApiResponse[ProtectedResourceResponse]
  */
 export type ApiResponseProtectedResourceResponse = {
@@ -329,6 +336,45 @@ export type HealthResponse = {
    * Status
    */
   status: string;
+};
+
+/**
+ * MonthlyUsageResponse
+ *
+ * 今月、AI を呼んだ回数と、その上限。
+ *
+ * periodStart は、数え始めの日(今月の 1 日)で、利用者の timezone での暦日。limit は、
+ * 1 か月の上限の回数で、全員同じ値。
+ *
+ * totalCount は今月の合計で、limit を超えることがある。内訳は、captureCount が記録の整理
+ * (分類、聞き返し、日時と金額の読み取り、検索用の準備)、digestCount が振り返りの要約、
+ * searchCount が検索。3 つを足すと totalCount になる。失敗した呼び出しも数える。
+ */
+export type MonthlyUsageResponse = {
+  /**
+   * Capturecount
+   */
+  captureCount: number;
+  /**
+   * Digestcount
+   */
+  digestCount: number;
+  /**
+   * Limit
+   */
+  limit: number;
+  /**
+   * Periodstart
+   */
+  periodStart: string;
+  /**
+   * Searchcount
+   */
+  searchCount: number;
+  /**
+   * Totalcount
+   */
+  totalCount: number;
 };
 
 /**
@@ -1306,3 +1352,38 @@ export type GetProtectedResourceResponses = {
 
 export type GetProtectedResourceResponse =
   GetProtectedResourceResponses[keyof GetProtectedResourceResponses];
+
+export type GetMonthlyUsageData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/usage";
+};
+
+export type GetMonthlyUsageErrors = {
+  /**
+   * Authentication failed.
+   */
+  401: ProblemDetails;
+  /**
+   * Too many requests.
+   */
+  429: ProblemDetails;
+  /**
+   * An unexpected server error occurred.
+   */
+  500: ProblemDetails;
+};
+
+export type GetMonthlyUsageError =
+  GetMonthlyUsageErrors[keyof GetMonthlyUsageErrors];
+
+export type GetMonthlyUsageResponses = {
+  /**
+   * Successful Response
+   */
+  200: ApiResponseMonthlyUsageResponse;
+};
+
+export type GetMonthlyUsageResponse =
+  GetMonthlyUsageResponses[keyof GetMonthlyUsageResponses];

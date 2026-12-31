@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +20,9 @@ class Settings(BaseSettings):
             残してある。この 2 つ以外の値は、起動時に失敗する。値の名前は、
             `misura.modules.captures.constants` の `CAPTURE_KEYWORD_BACKEND_*` と同じにする
             (テストで確かめている)。
+        ai_monthly_call_limit: 利用者 1 人が 1 か月に AI を呼べる回数の上限
+            (`MISURA_AI_MONTHLY_CALL_LIMIT`)。全員同じ値で、既定は 3000。使用量の画面が、
+            この値で割って割合を出すので、1 より小さい値は、起動時に失敗する。
     """
 
     model_config = SettingsConfigDict(
@@ -50,6 +53,8 @@ class Settings(BaseSettings):
     open_ai_embedding_model: str = ""
 
     keyword_search_backend: Literal["scan", "stored_terms"] = "stored_terms"
+
+    ai_monthly_call_limit: int = Field(default=3000, ge=1)
 
     @property
     def allowed_jwt_algorithms(self) -> frozenset[str]:
