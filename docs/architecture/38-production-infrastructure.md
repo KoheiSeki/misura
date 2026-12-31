@@ -33,6 +33,7 @@ api の image は、`python:3.14.6-slim-bookworm` の 2 段(`uv sync --frozen --
 | `MISURA_OPEN_AI_API_KEY`、`_BASE_URL`、`_MODEL` | LLM |
 | `MISURA_OPEN_AI_EMBEDDING_API_KEY`、`_BASE_URL`、`_MODEL` | embedding |
 | `MISURA_KEYWORD_SEARCH_BACKEND` | 省略可。既定は `stored_terms`(戻すときだけ `scan`) |
+| `MISURA_AI_MONTHLY_CALL_LIMIT` | 省略可。既定は `3000`(1 人の、月の AI の回数の上限。[52](./52-guide-usage-display.md)) |
 
 ほかに足すもの: worker の service、Redis、release の識別子(git の commit SHA。[09](./09-operations.md))、health check の経路(`/api/v1/health` は残す。`/health/live` と `/health/ready` は実装済み、2026-12-25。[44](./44-guide-health-endpoints.md)。`render.yaml` の `healthCheckPath` を替えるのは 6)。
 
@@ -232,7 +233,7 @@ arq のキューに使う。outbox パターン(DB に書いてから、worker �
 - **api への直接のアクセス:** `onrender.com` の URL は、誰でも叩ける。JWT が無い要求は、検証で弾き、重い処理には届かない。
 - **OpenAI の上限:** 超過は、少し遅れて効く(厳密には、少し超えうる)。toggle が OFF だと、通知だけで止まらない。
 - **Jev の上限:** 管理画面に、組織の月の上限(超えると、組織全体の API を止める。超過は最大 10 分)と、workspace、rate limit の項目がある。課金は入力トークン数。本番用の workspace を作り、そこに上限を設定する。開発と評価は、別の workspace にする([39](./39-second-opinion-review.md) の 5-11)。
-- **設定した値(2026-12-28、本人):** OpenAI は、project の月の上限(hard limit)と spend alert を設定した。Jev は、月の上限を **5 ドル/月**にした。金額の根拠は、まだ無い(Capture 1 件あたりの費用が、未確認のため)。**Jev の 5 ドルで、`capture_create` の最大(1 日 4,800 件)の何割まで使えるかは、1 件の費用を測ってから確かめる。** 足りなければ、利用者ごとの上限を下げるか、月の上限を見直す。Jev の rate limit と、開発・評価用の workspace の分離は、設定したかを、あとで確かめる。
+- **設定した値(2026-12-28、本人):** OpenAI は、project の月の上限(hard limit)と spend alert を設定した。Jev は、月の上限を **5 ドル/月**にした。金額の根拠は、まだ無い(Capture 1 件あたりの費用が、未確認のため)。**Jev の 5 ドルで、`capture_create` の最大(1 日 4,800 件)の何割まで使えるかは、1 件の費用を測ってから確かめる。** 足りなければ、利用者ごとの上限を下げるか、月の上限を見直す。**2026-12-31 に計算した:** 実測の 1 件(Jev 569 トークン)と、第三者のサイトにある単価(100 万トークンあたり 0.042 ドル)で、1 日 4,800 件を 30 日続けて約 3.4 ドル。5 ドルに収まる(1 人の場合。返信、再試行、長い記録は含まない。公式の価格表では、未確認)。Jev の rate limit と、開発・評価用の workspace の分離は、設定したかを、あとで確かめる。
 - **提供元の上限の限界:** 全員の合計の上限なので、1 人が使い切ると、全員が使えなくなる。そのため、利用者ごとの制限が要る。
 - **429 の扱い:** 提供元の上限(429)は、「低 confidence」と同一視しない([04](./04-error-handling.md))。
 

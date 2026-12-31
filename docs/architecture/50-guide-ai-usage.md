@@ -281,6 +281,8 @@ def _get_capture_searcher(principal: Principal = Depends(get_principal)) -> Capt
 
 ## 5. 次の PR(表示)で決めること
 
-- 月の上限の回数
-- 上限に達したとき、AI の処理をどうするか
+2026-12-31 に決めた。詳しくは [52](./52-guide-usage-display.md)。
+
+- 月の上限の回数: 3,000 回
+- 上限に達したとき: 記録の整理だけを止め、翌月 1 日に自動で行う
 - 今月の数え方は、33 のとおり(利用者のタイムゾーンで、毎月 1 日から)

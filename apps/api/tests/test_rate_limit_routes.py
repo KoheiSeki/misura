@@ -54,6 +54,7 @@ _ROUTES = [
     ("PATCH", f"/api/v1/captures/{_ID}", DEFAULT),
     ("DELETE", f"/api/v1/captures/{_ID}", DEFAULT),
     ("GET", "/api/v1/digest-reports", DEFAULT),
+    ("GET", "/api/v1/usage", DEFAULT),
 ]
 
 
@@ -75,7 +76,7 @@ def test_every_route_of_the_api_has_a_rule() -> None:
     documented = {
         (method.upper(), path)
         for path, item in schema["paths"].items()
-        if path.startswith(("/api/v1/captures", "/api/v1/digest-reports"))
+        if path.startswith(("/api/v1/captures", "/api/v1/digest-reports", "/api/v1/usage"))
         for method in item
     }
 

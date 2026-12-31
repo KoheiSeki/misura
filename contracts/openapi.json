@@ -69,6 +69,18 @@
         "title": "ApiResponse[HealthResponse]",
         "type": "object"
       },
+      "ApiResponse_MonthlyUsageResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MonthlyUsageResponse"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApiResponse[MonthlyUsageResponse]",
+        "type": "object"
+      },
       "ApiResponse_ProtectedResourceResponse_": {
         "properties": {
           "data": {
@@ -511,6 +523,46 @@
           "status"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "MonthlyUsageResponse": {
+        "description": "\u4eca\u6708\u3001AI \u3092\u547c\u3093\u3060\u56de\u6570\u3068\u3001\u305d\u306e\u4e0a\u9650\u3002\n\nperiodStart \u306f\u3001\u6570\u3048\u59cb\u3081\u306e\u65e5(\u4eca\u6708\u306e 1 \u65e5)\u3067\u3001\u5229\u7528\u8005\u306e timezone \u3067\u306e\u66a6\u65e5\u3002limit \u306f\u3001\n1 \u304b\u6708\u306e\u4e0a\u9650\u306e\u56de\u6570\u3067\u3001\u5168\u54e1\u540c\u3058\u5024\u3002\n\ntotalCount \u306f\u4eca\u6708\u306e\u5408\u8a08\u3067\u3001limit \u3092\u8d85\u3048\u308b\u3053\u3068\u304c\u3042\u308b\u3002\u5185\u8a33\u306f\u3001captureCount \u304c\u8a18\u9332\u306e\u6574\u7406\n(\u5206\u985e\u3001\u805e\u304d\u8fd4\u3057\u3001\u65e5\u6642\u3068\u91d1\u984d\u306e\u8aad\u307f\u53d6\u308a\u3001\u691c\u7d22\u7528\u306e\u6e96\u5099)\u3001digestCount \u304c\u632f\u308a\u8fd4\u308a\u306e\u8981\u7d04\u3001\nsearchCount \u304c\u691c\u7d22\u30023 \u3064\u3092\u8db3\u3059\u3068 totalCount \u306b\u306a\u308b\u3002\u5931\u6557\u3057\u305f\u547c\u3073\u51fa\u3057\u3082\u6570\u3048\u308b\u3002",
+        "properties": {
+          "captureCount": {
+            "title": "Capturecount",
+            "type": "integer"
+          },
+          "digestCount": {
+            "title": "Digestcount",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "periodStart": {
+            "format": "date",
+            "title": "Periodstart",
+            "type": "string"
+          },
+          "searchCount": {
+            "title": "Searchcount",
+            "type": "integer"
+          },
+          "totalCount": {
+            "title": "Totalcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "periodStart",
+          "limit",
+          "totalCount",
+          "captureCount",
+          "digestCount",
+          "searchCount"
+        ],
+        "title": "MonthlyUsageResponse",
         "type": "object"
       },
       "ProblemDetails": {
@@ -2330,6 +2382,63 @@
           }
         ],
         "summary": "Get Protected Resource"
+      }
+    },
+    "/api/v1/usage": {
+      "get": {
+        "description": "\u81ea\u5206\u304c\u4eca\u6708 AI \u3092\u547c\u3093\u3060\u56de\u6570\u3092\u3001\u5185\u8a33\u3068\u4e0a\u9650\u3092\u4ed8\u3051\u3066\u8fd4\u3059\u3002\n\n\u4eca\u6708\u306f\u3001\u5229\u7528\u8005\u306e timezone \u306e 1 \u65e5 0 \u6642\u304b\u3089\u6570\u3048\u308b\u30021 \u56de\u3082\u547c\u3093\u3067\u3044\u306a\u3051\u308c\u3070\u3001\u56de\u6570\u306f\n\u3059\u3079\u3066 0 \u3067\u3001404 \u306b\u306f\u3057\u306a\u3044\u3002",
+        "operationId": "getMonthlyUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_MonthlyUsageResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many requests."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "An unexpected server error occurred."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Monthly Usage",
+        "tags": [
+          "usage"
+        ]
       }
     }
   }

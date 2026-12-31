@@ -11,6 +11,7 @@ export const ROUTES = {
   views: "/views",
   digest: "/views/digest",
   settings: "/settings",
+  usage: "/settings/usage",
   account: "/settings/account",
   about: "/settings/about",
   login: "/login",

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { NavRow } from "@/components/app/nav-row";
 import { listDigestReportsFromApi } from "@/lib/api/digest";
 import { requireUser } from "@/lib/auth/require-user";
-import { formatJstDateKey } from "@/lib/date-time";
+import { formatDateKey, formatJstDateKey } from "@/lib/date-time";
 import { ROUTES } from "@/lib/routes";
 
 /**
@@ -23,8 +23,7 @@ function digestSub(periodStart: string | undefined): string {
   if (periodStart === formatJstDateKey(new Date())) {
     return "今朝 7:00 更新";
   }
-  const [, month, day] = periodStart.split("-").map(Number);
-  return `${month}月${day}日 7:00 更新`;
+  return `${formatDateKey(periodStart)} 7:00 更新`;
 }
 
 /**

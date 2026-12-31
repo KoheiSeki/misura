@@ -103,6 +103,20 @@ export function formatJstDateKey(now: Date): string {
   }).format(now);
 }
 
+/**
+ * 暦日(`YYYY-MM-DD`)を、「12月1日」の形に整形する。
+ *
+ * API の `periodStart` のような、時刻を持たない日付に使う。`Date` にすると、timezone に
+ * よって前の日になり得るので、文字のまま読む。
+ *
+ * @param dateKey - `YYYY-MM-DD` の形の暦日。
+ * @returns `12月1日` の形の文字列。
+ */
+export function formatDateKey(dateKey: string): string {
+  const [, month, day] = dateKey.split("-").map(Number);
+  return `${month}月${day}日`;
+}
+
 export function formatJstDateLabel() {
   const dataLabel = new Intl.DateTimeFormat("ja-JP", {
     timeZone: "Asia/Tokyo",

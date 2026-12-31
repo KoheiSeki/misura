@@ -61,3 +61,20 @@ def local_day_start(day: date, *, timezone: str) -> datetime:
     """
 
     return datetime.combine(day, time.min, tzinfo=zone_for(timezone)).astimezone(UTC)
+
+
+def local_month_start(now: datetime, *, timezone: str) -> date:
+    """`now` が入る月の 1 日を、ユーザーの timezone の暦日で返す。
+
+    月は、UTC ではなく現地の暦日で決める。UTC の 12 月 31 日 15 時は、日本ではもう
+    1 月なので、1 月 1 日を返す。瞬間として使うときは、`local_day_start` に渡す。
+
+    Args:
+        now: 現在時刻。aware な datetime。
+        timezone: ユーザーの IANA 名。不正な名前は UTC として扱う。
+
+    Returns:
+        その月の 1 日の暦日。
+    """
+
+    return to_local(now, timezone=timezone).date().replace(day=1)

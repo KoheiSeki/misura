@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatDateKey,
   formatJstDateWithWeekday,
   formatJstDueLabel,
   formatJstDueWithWeekday,
@@ -35,6 +36,15 @@ describe("formatJstDateWithWeekday", () => {
     ["2026-12-09T14:59:00Z", "12月9日 水曜日"],
   ])("formats %s as %s", (timestamp, expected) => {
     expect(formatJstDateWithWeekday(new Date(timestamp))).toBe(expected);
+  });
+});
+
+describe("formatDateKey", () => {
+  it.each([
+    ["2026-12-01", "12月1日"],
+    ["2027-01-31", "1月31日"],
+  ])("formats %s as %s", (dateKey, expected) => {
+    expect(formatDateKey(dateKey)).toBe(expected);
   });
 });
 
