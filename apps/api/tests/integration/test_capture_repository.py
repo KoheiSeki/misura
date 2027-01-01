@@ -1210,6 +1210,7 @@ async def test_recover_stalled_captures_resets_old_processing_rows_to_the_next_g
     repo = CaptureRepository(session)
     stalled = await _create_capture(repo, user_id, raw_text="止まった")
     fresh = await _create_capture(repo, user_id, raw_text="処理中")
+    # 配送待ちの outbox があるので、relay が届ければ処理される。重ねて予約しない
     pending = await _create_capture(repo, user_id, raw_text="待っている")
     completed = await _create_capture(repo, user_id, raw_text="終わった")
     eleven_minutes_ago = _RECOVERY_NOW - timedelta(minutes=11)
@@ -1258,6 +1259,50 @@ async def test_recover_stalled_captures_resets_old_processing_rows_to_the_next_g
         assert untouched.status == status
         assert untouched.processing_generation == 1
         assert len(await _capture_outbox_events(session, capture.id)) == 1
+
+
+@pytest.mark.integration
+async def test_recover_stalled_captures_restarts_a_pending_row_whose_job_was_lost(
+    session: AsyncSession,
+) -> None:
+    # 配送した後に Redis が空になると、始まる前の job と、再試行を待つ job が失われ、
+    # pending のまま残る
+    user_id = uuid4()
+    await _insert_auth_user(session, user_id)
+    repo = CaptureRepository(session)
+    lost = await _create_capture(repo, user_id, raw_text="job が失われた")
+    queued = await _create_capture(repo, user_id, raw_text="job の順番を待っている")
+    await session.execute(
+        update(OutboxModel)
+        .where(OutboxModel.user_id == user_id)
+        .values(status=OUTBOX_STATUS_PUBLISHED)
+    )
+    for capture, minutes_ago in ((lost, 11), (queued, 9)):
+        await _set_status_and_updated_at(
+            session,
+            capture.id,
+            status=CAPTURE_STATUS_PENDING,
+            updated_at=_RECOVERY_NOW - timedelta(minutes=minutes_ago),
+        )
+    outbox_ids = _OutboxIds()
+
+    recovered = await repo.recover_stalled_captures(
+        stalled_before=_STALLED_BEFORE, outbox_id_factory=outbox_ids
+    )
+
+    assert recovered == 1
+    row = await _capture_row(session, lost.id)
+    assert (row.status, row.processing_generation) == (CAPTURE_STATUS_PENDING, 2)
+    # 戻した時刻から数え直すので、次の回復の実行で、すぐには拾われない
+    assert row.updated_at > _RECOVERY_NOW
+    events = await _capture_outbox_events(session, lost.id)
+    assert [(event.processing_generation, event.status) for event in events] == [
+        (1, OUTBOX_STATUS_PUBLISHED),
+        (2, OUTBOX_STATUS_PENDING),
+    ]
+    assert outbox_ids.issued == [events[-1].id]
+    assert (await _capture_row(session, queued.id)).processing_generation == 1
+    assert len(await _capture_outbox_events(session, queued.id)) == 1
 
 
 @pytest.mark.integration

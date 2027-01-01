@@ -22,7 +22,7 @@ async def recover_stalled_work(ctx: dict[str, Any]) -> None:
     """止まった Capture の処理と、止まった digest の生成を、もう一度予約する。
 
     arq の cron が 5 分ごとに呼ぶ。worker が job の途中で落ちたり、job が失われたり
-    すると、Capture は processing のまま、digest は pending のまま残り、誰も進めない。
+    すると、Capture は processing か pending のまま、digest は pending のまま残り、誰も進めない。
     `updated_at` が `STALLED_AFTER`(10 分)より前のまま変わっていない行を、止まったと
     見なす。10 分は、ふつうの job が終わるまでの時間より十分に長い。それでも、遅れて
     動いていた job を止まったと見なすことはあるが、Capture は世代、digest は pending

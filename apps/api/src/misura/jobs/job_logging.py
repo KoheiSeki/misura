@@ -41,9 +41,8 @@ def log_final_failure_not_recorded(
     元の失敗の記録と送出を隠さないよう、別のログにする。すぐには直らない状態なので、
     error で記録する。
 
-    `recovered_by` は、行を拾い直す仕組みを示す。ただし、capture で claim 自体も失敗していた
-    ときは、行が pending のままで、`recover_stalled_work` は拾わない。この記録は、そのような
-    行に気づく手がかりにもなる。
+    `recovered_by` は、行を拾い直す仕組みを示す。capture で claim 自体も失敗していたときは、
+    行が pending のまま残るが、それも `recover_stalled_work` が拾う。
 
     例外のメッセージは、本文の断片を含み得るので、項目には入れず、`exc_info` にだけ残す。
 

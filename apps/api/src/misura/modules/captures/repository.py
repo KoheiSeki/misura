@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, or_, select, tuple_, update
+from sqlalchemy import and_, delete, func, insert, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from misura.ai.embedding import Embedding
@@ -39,6 +39,7 @@ from misura.modules.captures.types import (
     CaptureMessage,
     CaptureScenario,
 )
+from misura.modules.outbox.constants import OUTBOX_STATUS_PENDING
 from misura.modules.outbox.models import OutboxModel
 
 
@@ -606,25 +607,34 @@ class CaptureRepository:
     async def recover_stalled_captures(
         self, *, stalled_before: datetime, outbox_id_factory: Callable[[], UUID]
     ) -> int:
-        """processing のまま止まった Capture を、次の世代の pending に戻して再処理を予約する。
+        """処理が止まった Capture を、次の世代の pending に戻して再処理を予約する。
 
-        worker が job の途中で落ちると、行は processing のまま残り、誰も進めない。
-        `updated_at` が `stalled_before` より前の processing の行を、止まったと見なす。
+        `updated_at` が `stalled_before` より前の行のうち、次の 2 つを、止まったと見なす。
+        どちらも、誰も進めないまま残る。
+
+        - processing: worker が、job の途中で落ちた。
+        - pending で、配送待ちの outbox が無い: 配送した後に、始まる前の job か、再試行を待つ
+          job が、Redis から失われた。
+
+        配送待ちの outbox がある pending には触れない。relay が届ければ処理されるので、戻すと、
+        予約が重なるため。
+
         `retry_failed_capture` と同じく、`processing_generation` を 1 増やし、その世代の
         outbox を同じ transaction で足す。利用者の操作ではなくシステムが戻すので、
         所有者では絞らず、全ユーザーの行を対象にする。
 
-        世代を進めるのは、止まったと見なした job が、実は遅れて動いていた場合に備えるため。
+        世代を進めるのは、止まったと見なした job が、実は遅れて動いていたか、順番を待っていた
+        場合に備えるため。
         古い世代の job は、世代が合わず、行を何も変えない。`updated_at` も今にするので、
         戻した行が、次の回復の実行で、すぐにまた拾われることはない。
 
         戻すのは `UPDATE ... RETURNING` の 1 回で、条件に合う行だけが変わる。回復が
         同時に 2 つ走っても、同じ行を 2 回戻すことはなく、outbox も行ごとに 1 件になる。
-        pending、on_hold、completed、failed の行には触れない。on_hold を戻すと、翌月を待たずに
-        AI を呼ぶため。
+        on_hold、completed、failed の行には触れない。on_hold を戻すと、翌月を待たずに AI を
+        呼ぶため。
 
         Args:
-            stalled_before: これより前に更新された processing の行を、止まったと見なす。
+            stalled_before: これより前に更新された行だけを、止まったと見なす。
                 呼び出し側が、今から `STALLED_AFTER` を引いて渡す。
             outbox_id_factory: 戻した行ごとに呼び、新しい outbox の id を発行する。
                 戻した行が無ければ呼ばない。
@@ -633,11 +643,23 @@ class CaptureRepository:
             戻した行の数。止まった行が無ければ 0。
         """
 
+        undelivered = (
+            select(OutboxModel.id)
+            .where(
+                OutboxModel.aggregate_id == CaptureModel.id,
+                OutboxModel.status == OUTBOX_STATUS_PENDING,
+            )
+            .exists()
+        )
+
         stmt = (
             update(CaptureModel)
             .where(
-                CaptureModel.status == CAPTURE_STATUS_PROCESSING,
                 CaptureModel.updated_at < stalled_before,
+                or_(
+                    CaptureModel.status == CAPTURE_STATUS_PROCESSING,
+                    and_(CaptureModel.status == CAPTURE_STATUS_PENDING, ~undelivered),
+                ),
             )
             .values(
                 status=CAPTURE_STATUS_PENDING,
