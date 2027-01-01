@@ -45,6 +45,7 @@
 - **Redis をジョブの唯一の保存先にしない(レビューの推奨のとおり)。** outbox は DB にあり、正。enqueue に失敗した行は `pending` のまま、5 秒ごとの cron で再送される。enqueue 済みの job が Redis から失われても、`recover_stalled_work` が、**10 分動かない `pending` と `processing` を、5 分ごとの実行で拾い直す**(世代を上げて、outbox に積み直す)。
 - **最悪の遅れ:** Redis が空になっても、10 分から 15 分の遅れで、Capture の処理が再開する。
 - **訂正(2026-12-21)と、その解消(2026-12-24):** 以前は、`processing` が他から見えず、Redis が空になると Capture が `pending` のまま残った。トランザクションを、claim、AI の呼び出し、complete に分けて、解消した([42](./42-guide-short-capture-transactions.md))。ローカルの統合テストで確かめた。実際の worker での試験は、まだ。
+- **残っている漏れ(2027-01-01):** 上の解消は、`processing` になった後だけに効く。配送した後、始まる前の job と、再試行を待つ job は、Capture が `pending` なので、Redis から失われると、`recover_stalled_work` が拾わない。気づく仕組みは 5c で入れる。直すのは別の作業([56](./56-guide-pipeline-health.md) の 5)
 - **決定: Render の Key Value の Free で始める。** 利用者がごく少数で、無料の範囲で始める方針のため。
   - Free は、データがメモリだけ。25 MB、接続 50、workspace に 1 つ。再起動と停止で消える。Render が、いつでも再起動しうる。
   - 有料(月 10 ドルほど。二次情報)は、ディスクへの永続化が既定で有効(1 秒ごと)。
@@ -125,9 +126,9 @@
 **滞留の検知(レビューの「Worker、Redis の障害検知」への回答):**
 
 - **問題:** Sentry は、プロセスが静かに止まると、何も送ってこない。Redis か worker が止まっても、api は動くので、Capture が `pending` のまま溜まる。
-- **`/health/pipeline`(新設。Render の health check には使わない):** outbox の最古の `pending` の経過時間と、長く `processing` のままの Capture の数を返す。閾値を超えたら 5xx。worker、Redis、arq のどれが止まっても、outbox が溜まるので、**原因を問わず、DB だけで検知できる**。api が落ちていても、失敗になる。
+- **`/health/pipeline`(新設。Render の health check には使わない):** outbox の最古の `pending` の経過時間と、長く `pending` か `processing` のままの Capture の数を返す(`pending` は 2027-01-01 に追加。[56](./56-guide-pipeline-health.md))。閾値を超えたら 5xx。worker、Redis、arq のどれが止まっても、outbox が溜まるので、**原因を問わず、DB だけで検知できる**。api が落ちていても、失敗になる。
 - **Render の health check に使わない理由:** 異常のたびに api が再起動されても、直らないため。
-- **Sentry の uptime monitor** を `/health/pipeline` に向ける。**cron monitor** には、worker の定期実行(`relay_outbox_events`)が check-in する。どちらも、無料の枠(各 1 つ)に収まる。uptime の間隔は、未確認。
+- **Sentry の uptime monitor** を `/health/pipeline` に向ける。**cron monitor** には、worker の定期実行(`recover_stalled_work`)が check-in する(2027-01-01 に変更。`relay_outbox_events` は 5 秒ごとで、Sentry の最短の 1 分より細かい)。どちらも、無料の枠(各 1 つ)に収まる。uptime の間隔は、1 分から 1 時間で選べる。
 
 **レビューの監視項目への対応:**
 
