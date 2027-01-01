@@ -298,15 +298,15 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 3 | JSON 構造化ログ、request ID と trace ID | 完了(#32、2026-12-26。api と worker の全ログを、1 行 1 JSON、camelCase で出す。`requestId` と `traceId` を、middleware で決めて、リクエスト中の全てのログに付ける。`request_completed` を 1 行出し、uvicorn のアクセスログは止めた。標準の logging のログも、同じ形。秘密の項目は、`[redacted]`。api は、実際に起動して確認した。**worker の起動の実機の確認(arq)と、Render のログ検索は、未確認**。[45](./45-guide-structured-logs.md)) |
 | 3b | Correlation ID を job に伝播 | 完了(#33、2026-12-26。outbox の行に `request_id` と `trace_id` を持たせ、relay が job に渡し、worker の job のログに、api と同じ `requestId` と `traceId` が付く。定期バッチは、実行ごとに `traceId` を作る。api と worker を実際に起動して確認した(`process_capture_job` を worker のロールで実行、`Retry` の後も ID が残る)。**旧い worker と新しい relay の入れ替え時の失敗と、Render のログ検索は、未確認**。[46](./46-guide-correlation-id.md)) |
 | 4 | 利用者ごとの rate limit(1 分と 1 時間あたり。`limits` + Redis) | 完了(#34、2026-12-28。13 の経路に、利用者ごとの回数の上限(`capture_create` 毎分 10・毎時 200、`ai_retry` 毎分 5・毎時 60、`search` 毎分 30・毎時 600、`default` 毎分 120)。超えると、429 と `Retry-After`。Redis が使えないときと、0.3 秒を超える遅れは、通して `rate_limit_unavailable` を記録(fail-open)。依存は `limits[redis]`(`implementation="redispy"`)。検索は、api が AI を同期で呼ぶので、対象に足した。api を実際に起動して確認した(11 回目が 429、Redis に繋がらなくても通る)。1 回の検査は、ローカルで 1 ms 前後。画面での設定は済み(OpenAI の hard limit と spend alert、Jev の月の上限は 5 ドル)。Vercel の rate limit は、デプロイのあと。**未確認:** 本番の Redis での往復の時間、Redis を再起動したあとの再接続、Capture 1 件あたりの AI の費用。[47](./47-guide-rate-limit.md)) |
-
-**進行中:**
-
-| 順 | 作業 | 状態 |
 | 4c | 聞き返しへの返信(thread)。2 つの PR(DB、api、worker と、web の画面) | 完了(#35、#36、2026-12-29。返信は、記録にぶら下がるメッセージとして保存する(新しい表 `capture_messages`。RLS 付き)。元の本文と返信を合わせて記録し直す。聞き返しは複数回で、上限 3 回。返信は 500 文字まで。`clarification_text` の列は残した。画面は、記録の詳細に、やり取りと返信欄を出す。409 と 429 の文は、web の全ての操作で共通。ローカルで、fake の AI で、返信、409、3 回の上限を、api と画面の両方で確かめた。返信しても、ほぼ同じ聞き返しが返る問題は、聞き返しの指示に目的(種類を決める)を書いて直した(48 の 9-3)。返信に書いた日時や金額がピックアップに入らない問題も直した(#38、#39、2026-12-30。予定の日時と支出の金額を、AI が本文と返信から読み取り、必要なのに無いときは聞き返す。モデルは `gpt-6-luna`。[49](./49-guide-scenario-dates-and-amounts.md))。「歯医者」のように日の無い予定も、分類の基準を `capture-classify-v2` にして、日付を聞くようにした(#40。[記録](../ai/jev-questions.md))。200 文字を超える本文が、予定、支出、買い物に分類されると、保存に失敗する問題も直した(題を 200 文字で切る。#41、2026-12-30)。記録、詳細、今日、ダイジェストの操作は、通信が切れても画面全体のエラーにせず、文を出して入力を残す(`callAction`。#42、#43、2026-12-30)。**残り:** 詳細の view の、残りの分割(本文、ピックアップ)。**未確認:** 再分類の費用と時間、429 の文の画面での表示、返信で route が決まったあとの、やり取りとピックアップが並ぶ画面。[48](./48-guide-capture-replies.md)) |
 | 4d | 検索の AI の呼び出し(検索語の embedding)を、transaction の外に出す。worker の job(2b2)と、同じ決まりにそろえる | 完了(#44、2026-12-30。検索語の embedding を作ってから、session を開く。順番は、新しい `CaptureSearcher` が決める。`CaptureService` は AI を呼ばない。ローカルの DB で、embedding の間に持つ接続が 0 本なことを確かめた(AI は fake)。本物の AI と、画面からの検索も、2026-12-31 に確かめた。[51](./51-guide-search-transaction.md)) |
 | 4b | AI 使用量の記録と、profile の表示、上限での停止(3 つの PR) | 1 つ目(記録)は完了(#45、2026-12-31。AI の API を 1 回呼ぶごとに、`app.ai_usage_events` に 1 行残す(RLS 付き)。処理が失敗しても残り、使用量の保存に失敗しても、処理は続ける。本物の AI で、記録 1 件と検索 1 回の 4 行を確かめた。**未確認:** 聞き返しと振り返りの要約の、本物の応答。[50](./50-guide-ai-usage.md))。2 つ目(表示)も完了(#46、2026-12-31)。月の上限は 3,000 回。[52](./52-guide-usage-display.md)。3 つ目(上限での停止)も完了(#50、2027-01-01)。記録の整理だけを止め、翌月 1 日に自動で行う。ローカルの画面と DB で、AI を呼ばずに `on_hold` になることを確かめた。**未確認:** 実際に月が変わったときの再開、上限での週の振り返り(本物の worker)。[55](./55-guide-usage-limit.md) |
 | 5 | Sentry(web、api、worker)と、release の識別子。2 つの PR(api と worker、web) | 1 つ目(api と worker)は完了(#48、2026-12-31。[53](./53-guide-sentry-api-worker.md))。本物の Sentry に届くことも確かめた。送るのは、想定外の 500 と、job の最後の失敗だけ。記録の本文は送らない。trace と replay は入れない。2 つ目(web)も完了(#49、2027-01-01。[54](./54-sentry-web.md))。本物の Sentry に届くことも確かめた。source map と commit SHA は、デプロイのときに入れる |
 | 5c | `/health/pipeline` と、worker の定期実行からの連絡(Sentry の cron monitor) | 完了(#51、2027-01-01)。全利用者の滞りを、集計だけを返す DB の関数で読む。Sentry の 2 つの監視の設定は、デプロイのとき。**未確認:** Sentry への実際の連絡、worker を止めたときの 503(実機)。[56](./56-guide-pipeline-health.md) |
+
+**進行中:**
+
+| 順 | 作業 | 状態 |
 | --- | --- | --- |
 | 5d | 配送した後に job が失われた Capture を、`recover_stalled_work` が拾う(5c の設計で見つかった漏れ) | 進行中(`fix/recover-lost-pending-captures`)。本番の前の、Redis を空にする試験に要る。[57](./57-guide-recover-lost-captures.md) |
 
@@ -327,11 +327,11 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 7、7b | Supabase production に migration とロールを適用する。バックアップ(`pg_dump` を暗号化して R2 へ)と、復旧の演習。**招待の前に要る** |
 | 8、9、9b、10 | api と worker を Render へ deploy する。デプロイ先で測る。Redis を空にして、復旧を試す(5d が要る)。サイズと数を決める |
 | 11 | web を Vercel へ deploy する。OAuth の redirect と CORS の origin を、本番のドメインに合わせる |
+| (5、5c の残り) | Sentry の 2 つの監視(uptime と cron)を設定し、通知が届くことを確かめる([56](./56-guide-pipeline-health.md) の 4)。web の source map と、release の commit SHA を入れる([54](./54-sentry-web.md)) |
 | (Week 10.6 の残り) | SSO。デプロイの前に要る |
 
 **未確認(デプロイのときに確かめる):** 本番の Supabase で、BYPASSRLS のロールを作れるか([43](./43-guide-row-level-security.md) の 3-2。作れないときの代案も、そこにある)。あわせて、worker を `misura_worker_user` で動かし、Capture が `completed` まで進む確認も、残っている(api は確認済み)。
 
-| (5、5c の残り) | Sentry の 2 つの監視(uptime と cron)を設定し、通知が届くことを確かめる([56](./56-guide-pipeline-health.md) の 4)。web の source map と、release の commit SHA を入れる([54](./54-sentry-web.md)) |
 **LangGraph の扱い(2026-12-24、本人が決定):** 別の題材で先に学ぶのではなく、**チャット(C1)の中で使う**。設計と学習を一緒にして、本体への取り込みでの作り直しを避ける。そのぶん、始まりは、4、4b、5b のあとになる。LLM、AI エージェントの学習そのもの(論文、公式文書、小さな試し書き)は、デプロイを待たず、並行して進めてよい。ただし、リポジトリには、C1 の着手まで入れない。
 
 **LangGraph について、確かめたこと(2026-12-24、使い捨ての環境で):**
