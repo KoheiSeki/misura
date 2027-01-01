@@ -1,5 +1,6 @@
 import asyncio
 import time
+from datetime import timedelta
 from importlib import import_module
 from typing import Any
 
@@ -7,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from misura.api.main import create_app
+from misura.jobs.recover_stalled_work import STALLED_AFTER
 
 
 class _FakeConnection:
@@ -143,6 +145,7 @@ def test_health_checks_are_not_part_of_the_api_contract() -> None:
 
     assert "/health/live" not in paths
     assert "/health/ready" not in paths
+    assert "/health/pipeline" not in paths
     assert "/api/v1/health" in paths
 
 
@@ -185,3 +188,96 @@ async def test_check_database_gives_up_after_the_timeout(
 def test_the_database_check_timeout_is_short(health_module: Any) -> None:
     # 監視の道具の待ち時間より、短くなければならない(長いと、監視が先に諦める)
     assert 0 < health_module.DATABASE_CHECK_TIMEOUT_SECONDS <= 5
+
+
+def _backlog_is(
+    health_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    oldest_pending_seconds: float = 0,
+    stalled_captures: int = 0,
+) -> None:
+    async def fake_read() -> Any:
+        return health_module.PipelineBacklog(
+            oldest_pending_seconds=oldest_pending_seconds, stalled_captures=stalled_captures
+        )
+
+    monkeypatch.setattr(health_module, "read_pipeline_backlog", fake_read)
+
+
+@pytest.mark.parametrize("oldest_pending_seconds", [0, 12.4, 300])
+def test_pipeline_is_200_while_work_is_moving(
+    health_module: Any,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    oldest_pending_seconds: float,
+) -> None:
+    _backlog_is(health_module, monkeypatch, oldest_pending_seconds=oldest_pending_seconds)
+
+    response = client.get("/health/pipeline")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "oldestPendingSeconds": round(oldest_pending_seconds),
+        "stalledCaptures": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("oldest_pending_seconds", "stalled_captures"),
+    # 配送が 5 分を超えて遅れたか、整理が終わらない Capture が 1 件でもあれば、異常
+    [(301, 0), (0, 1), (4000, 3)],
+)
+def test_pipeline_is_503_when_work_is_stuck(
+    health_module: Any,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    oldest_pending_seconds: float,
+    stalled_captures: int,
+) -> None:
+    _backlog_is(
+        health_module,
+        monkeypatch,
+        oldest_pending_seconds=oldest_pending_seconds,
+        stalled_captures=stalled_captures,
+    )
+
+    response = client.get("/health/pipeline")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "stalled",
+        "oldestPendingSeconds": oldest_pending_seconds,
+        "stalledCaptures": stalled_captures,
+    }
+
+
+def test_pipeline_is_503_without_the_reason_when_the_database_does_not_answer(
+    health_module: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail() -> None:
+        raise OSError("could not connect to db.internal.example:5432 as misura_runtime_user")
+
+    monkeypatch.setattr(health_module, "read_pipeline_backlog", fail, raising=False)
+
+    response = client.get("/health/pipeline")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable", "checks": {"database": "unavailable"}}
+
+
+async def test_reading_the_backlog_gives_up_after_the_timeout(
+    health_module: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(health_module, "get_engine", lambda: _FakeEngine(hang=True))
+    monkeypatch.setattr(health_module, "DATABASE_CHECK_TIMEOUT_SECONDS", 0.05)
+
+    with pytest.raises(TimeoutError):
+        await health_module.read_pipeline_backlog()
+
+
+def test_a_capture_is_stuck_only_after_the_recovery_had_its_chance(health_module: Any) -> None:
+    # 回復は、止まって 10 分たった行を、5 分ごとに拾う。それより前に異常にすると、自動で直る
+    # 途中のものまで、知らせてしまう
+    assert health_module.CAPTURE_STALLED_AFTER > STALLED_AFTER + timedelta(minutes=5)
