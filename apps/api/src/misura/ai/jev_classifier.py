@@ -53,11 +53,15 @@ class JevCaptureClassifier:
             }
             try:
                 async with track_ai_call(
-                    self._recorder, operation=AI_OPERATION_CLASSIFY, model=JEV_MODEL
-                ) as tokens:
+                    self._recorder,
+                    operation=AI_OPERATION_CLASSIFY,
+                    model=JEV_MODEL,
+                    input_text=text,
+                ) as call:
                     result = await client.system_one(state=text, questions=questions)
-                    tokens.input_tokens = result.usage.input_tokens
-                    tokens.output_tokens = result.usage.output_tokens
+                    call.input_tokens = result.usage.input_tokens
+                    call.output_tokens = result.usage.output_tokens
+                    call.output_text = f"{result.choices} {result.scores}"
                 category_answer: ChoiceAnswer | None = result.choices.get("category")
                 urgency_answer: ScoreAnswer | None = result.scores.get("urgency")
 

@@ -17,6 +17,7 @@ from starlette.status import (
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from misura.ai.tokens import tokenize_sudachi
+from misura.ai.tracing import close_ai_tracing, configure_ai_tracing
 from misura.api.dependencies import get_principal
 from misura.api.exception_handlers import register_exception_handlers
 from misura.api.health import router as health_router
@@ -56,7 +57,8 @@ async def lifespan(_app: FastAPI):
     起動で、keyword 検索の辞書を先に読み、DB の engine を作る。engine は作るだけで、DB には
     接続しない。`MISURA_DATABASE_URL` の誤りを、最初のリクエストではなく、起動時に見つけるため。
     DB やプーラーが一時的に落ちていても起動できる(生死は `pool_pre_ping` と health check が見る)。
-    終了で、engine を閉じ、プールの接続を解放する。
+    LangSmith に送る client も作る。終了で、engine を閉じ、プールの接続を解放し、LangSmith に
+    残りを送る。
 
     Raises:
         RuntimeError: `MISURA_DATABASE_URL` が空のとき。api は起動しない。
@@ -64,8 +66,10 @@ async def lifespan(_app: FastAPI):
     if get_settings().keyword_search_backend == CAPTURE_KEYWORD_BACKEND_STORED_TERMS:
         tokenize_sudachi("init")
     get_engine()
+    configure_ai_tracing()
     yield
     await dispose_engine()
+    await close_ai_tracing()
 
 
 def _default_resource_lookup(user_id: UUID) -> str:

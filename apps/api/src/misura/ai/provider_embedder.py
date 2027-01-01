@@ -112,15 +112,13 @@ class SdkEmbeddingClient:
         ) as client:
             try:
                 async with track_ai_call(
-                    self._recorder,
-                    operation=self._operation,
-                    model=model,
-                ) as tokens:
+                    self._recorder, operation=self._operation, model=model, input_text=text
+                ) as call:
                     response = await client.embeddings.create(
                         model=model, input=text, dimensions=dimensions
                     )
                     if response.usage is not None:
-                        tokens.input_tokens = response.usage.prompt_tokens
+                        call.input_tokens = response.usage.prompt_tokens
                 return list(response.data[0].embedding)
             except (
                 APITimeoutError,

@@ -143,21 +143,23 @@ class SdkScenarioDetailsClient:
                 "content": text,
             },
         ]
-
         try:
             async with track_ai_call(
                 self._recorder,
                 operation=AI_OPERATION_EXTRACT_DETAILS,
                 model=get_settings().open_ai_model,
-            ) as tokens:
+                input_text=text,
+            ) as call:
                 completion = await client.chat.completions.create(
                     model=get_settings().open_ai_model,
                     messages=messages,
                     response_format={"type": "json_object"},
                 )
                 if completion.usage is not None:
-                    tokens.input_tokens = completion.usage.prompt_tokens
-                    tokens.output_tokens = completion.usage.completion_tokens
+                    call.input_tokens = completion.usage.prompt_tokens
+                    call.output_tokens = completion.usage.completion_tokens
+                if completion.choices:
+                    call.output_text = completion.choices[0].message.content
             content = completion.choices[0].message.content
             return content if content is not None else ""
         except (

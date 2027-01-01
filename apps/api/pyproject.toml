@@ -22,6 +22,7 @@ dependencies = [
   "sudachidict-core==20261015",
   "limits[redis]>=5.8,<6",
   "sentry-sdk>=3.1,<4",
+  "langsmith>=0.18.5,<1",
 ]
 
 [dependency-groups]

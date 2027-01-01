@@ -12,6 +12,8 @@ from log_helpers import LogReader
 # 開発者の .env.local に DSN があっても、テストのエラーを本物の Sentry に送らない。
 # api と worker の main は import のときに Sentry を初期化するので、misura より先に空にする
 os.environ["MISURA_SENTRY_DSN"] = ""
+# 同じ理由で、LangSmith にも送らない
+os.environ["MISURA_LANGSMITH_API_KEY"] = ""
 
 from misura.api.dependencies import get_rate_limiter
 from misura.core.config import get_settings

@@ -6,6 +6,7 @@ from arq.connections import RedisSettings
 from arq.cron import CronJob
 from arq.worker import Function, func
 
+from misura.ai.tracing import close_ai_tracing, configure_ai_tracing
 from misura.core.config import get_settings
 from misura.core.error_reporting import configure_error_reporting
 from misura.core.logging import configure_logging
@@ -37,11 +38,11 @@ configure_error_reporting(
 
 
 async def startup(_ctx: dict[str, Any]) -> None:
-    """worker の起動時に、DB の engine を作る。
+    """worker の起動時に、DB の engine と、LangSmith に送る client を作る。
 
-    作るだけで、DB には接続しない。`MISURA_DATABASE_URL` の誤りを、最初の job ではなく、起動時に
-    見つけるため。DB やプーラーが一時的に落ちていても起動できる(生死は `pool_pre_ping` が見る)。
-    engine は、モジュールのグローバルに持つので、`ctx` は使わない。
+    engine は作るだけで、DB には接続しない。`MISURA_DATABASE_URL` の誤りを、最初の job ではなく、
+    起動時に見つけるため。DB やプーラーが一時的に落ちていても起動できる(生死は
+    `pool_pre_ping` が見る)。engine は、モジュールのグローバルに持つので、`ctx` は使わない。
 
     Args:
         _ctx: arq が渡す、worker 共有の辞書。使わない。
@@ -55,15 +56,17 @@ async def startup(_ctx: dict[str, Any]) -> None:
     # 伝わるので、外さないと、同じ行が、平文と JSON で 2 回出る。
     logging.getLogger("arq").handlers.clear()
     get_engine()
+    configure_ai_tracing()
 
 
 async def shutdown(_ctx: dict[str, Any]) -> None:
-    """worker の終了時に、DB の engine を閉じ、プールの接続を解放する。
+    """worker の終了時に、DB の engine を閉じ、LangSmith に残りを送る。
 
     Args:
         _ctx: arq が渡す、worker 共有の辞書。使わない。
     """
     await dispose_engine()
+    await close_ai_tracing()
 
 
 class WorkerSettings:
