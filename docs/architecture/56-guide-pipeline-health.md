@@ -226,7 +226,7 @@ configure_error_reporting(
 
 ## 5. 残る課題
 
-- **配送の後に失われた job は、自動では直らない。** Redis が空になると、`pending` の Capture が残る。この PR で気づけるようになるが、直すには、`recover_stalled_captures` の対象に「配送待ちの outbox が無い、古い `pending`」を足す必要がある。別の PR で行う案。本番の前の試験(40 の 3-2)は、これが無いと通らない見込み
+- **配送の後に失われた job は、自動では直らない。** Redis が空になると、`pending` の Capture が残る。この PR で気づけるようになるが、直すには、`recover_stalled_captures` の対象に「配送待ちの outbox が無い、古い `pending`」を足す必要がある。別の PR で行う([57](./57-guide-recover-lost-captures.md))。本番の前の試験(40 の 3-2)は、これが無いと通らない見込み
 - digest の滞りは数えない。止まった行には、`recover_stalled_work` が outbox を足し直す。worker が止まっていれば、cron monitor で分かる
 
 ## 6. 確認
