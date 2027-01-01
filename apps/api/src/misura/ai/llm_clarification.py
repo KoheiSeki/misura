@@ -73,6 +73,7 @@ class SdkClarificationClient:
             max_retries=0,
         )
 
+        user_content = f"category: {category}\n記録:\n{text}"
         messages: Iterable[ChatCompletionMessageParam] = [
             {
                 "role": "system",
@@ -80,21 +81,26 @@ class SdkClarificationClient:
             },
             {
                 "role": "user",
-                "content": f"category: {category}\n記録:\n{text}",
+                "content": user_content,
             },
         ]
         try:
             async with track_ai_call(
-                self._recorder, operation=AI_OPERATION_CLARIFY, model=get_settings().open_ai_model
-            ) as tokens:
+                self._recorder,
+                operation=AI_OPERATION_CLARIFY,
+                model=get_settings().open_ai_model,
+                input_text=user_content,
+            ) as call:
                 completion = await client.chat.completions.create(
                     model=get_settings().open_ai_model,
                     messages=messages,
                     response_format={"type": "json_object"},
                 )
                 if completion.usage is not None:
-                    tokens.input_tokens = completion.usage.prompt_tokens
-                    tokens.output_tokens = completion.usage.completion_tokens
+                    call.input_tokens = completion.usage.prompt_tokens
+                    call.output_tokens = completion.usage.completion_tokens
+                if completion.choices:
+                    call.output_text = completion.choices[0].message.content
             content = completion.choices[0].message.content
             return content if content is not None else ""
         except (

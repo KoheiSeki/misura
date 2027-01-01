@@ -251,5 +251,7 @@ async def test_a_jev_call_is_recorded(
 @pytest.mark.asyncio
 async def test_a_call_without_a_recorder_only_runs() -> None:
     # 評価は、記録係を渡さずに、同じ部品を使う
-    async with track_ai_call(None, operation="clarify", model="test-llm") as tokens:
-        tokens.input_tokens = 1
+    async with track_ai_call(
+        None, operation="clarify", model="test-llm", input_text="牛乳"
+    ) as call:
+        call.input_tokens = 1

@@ -1,7 +1,7 @@
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,12 @@ class Settings(BaseSettings):
             (`MISURA_AI_MONTHLY_CALL_LIMIT`)。全員同じ値で、既定は 3000。使用量の画面が、
             この値で割って割合を出すので、1 より小さい値は、起動時に失敗する。
         sentry_dsn: エラーの送り先(`MISURA_SENTRY_DSN`)。空なら、Sentry に送らない。
+        langsmith_api_key: AI の呼び出しの記録を送る、LangSmith の API キー
+            (`MISURA_LANGSMITH_API_KEY`)。空なら送らない。
+        langsmith_endpoint: LangSmith の API の URL(`MISURA_LANGSMITH_ENDPOINT`)。登録した地域で
+            決まる。既定は米国(GCP)。
+        langsmith_send_content: AI に渡した文と応答も送るか(`MISURA_LANGSMITH_SEND_CONTENT`)。
+            利用者の記録が外に出るので、手元(`local`)以外で有効にすると、起動時に失敗する。
     """
 
     model_config = SettingsConfigDict(
@@ -59,6 +65,10 @@ class Settings(BaseSettings):
 
     sentry_dsn: str = ""
 
+    langsmith_api_key: SecretStr = SecretStr("")
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+    langsmith_send_content: bool = False
+
     @property
     def allowed_jwt_algorithms(self) -> frozenset[str]:
         algorithms = frozenset(
@@ -75,6 +85,20 @@ class Settings(BaseSettings):
     @property
     def jwks_url(self) -> str:
         return f"{self.jwt_issuer}/.well-known/jwks.json"
+
+    @model_validator(mode="after")
+    def _keep_content_out_of_deployed_environments(self) -> Self:
+        """手元以外で、本文を LangSmith に送る設定を拒否する。
+
+        黙って無効にせず、起動を失敗させる。設定の誤りに、本文が外に出る前に気づけるようにする
+        ため。
+        """
+
+        if self.langsmith_send_content and self.environment != "local":
+            raise ValueError(
+                "MISURA_LANGSMITH_SEND_CONTENT is allowed only in the local environment"
+            )
+        return self
 
 
 @lru_cache

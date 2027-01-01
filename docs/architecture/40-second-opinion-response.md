@@ -121,7 +121,7 @@
 **道具と役割(レビューの推奨のとおり、分ける):**
 
 - **Sentry:** アプリケーションのエラー(web、api、worker)、uptime monitor(無料で 1 つ)、cron monitor(無料で 1 つ)。アラートは、メールで受ける。4xx は送らない。
-- **LangSmith:** AI の呼び出しの trace。**本番は、入力と出力を隠し**(`hide_inputs`、`hide_outputs`)、遅さ、失敗、モデル、使用量だけを送る。利用者の本文を、外部(米国)に出さないため。無料の枠(月 5,000 trace、保存 14 日)は、導入の前に、公式の価格表で確かめる。
+- **LangSmith:** AI の呼び出しの trace。**本番は、入力と出力を送らず**、遅さ、失敗、モデル、使用量だけを送る([58](./58-guide-langsmith.md))。利用者の本文を、外部(米国)に出さないため。無料の枠は、月 5,000 trace、保存 14 日(2027-01-01 に、公式のページで確認)。
 
 **滞留の検知(レビューの「Worker、Redis の障害検知」への回答):**
 
@@ -222,7 +222,6 @@
 - 空の Redis からの復旧(ステージングでの試験)
 - Cookie の `httpOnly: true` への変更の動作
 - Sentry の uptime monitor の間隔と、無料の枠(エラー数、trace の数)
-- LangSmith の無料の枠(月 5,000 trace)の現在の条件
 - GitHub Actions の無料の分数と、Supabase への接続の方法
 - Vercel Firewall の rate limit の閾値の上限
 - 往復の遅れ(Singapore)と、hybrid 全体の p95

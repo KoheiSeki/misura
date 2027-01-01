@@ -52,7 +52,9 @@ class _Harness:
                 self._operation: AiOperation = operation
 
             async def embed_text(self, text: str) -> Embedding:
-                async with track_ai_call(self._recorder, operation=self._operation, model="test"):
+                async with track_ai_call(
+                    self._recorder, operation=self._operation, model="test", input_text=text
+                ):
                     harness.events.append("embed")
                     if error is not None:
                         raise error

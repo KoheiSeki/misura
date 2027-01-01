@@ -1,14 +1,17 @@
 """AI の呼び出しにかかった量を扱う。
 
 用途は 2 つある。`LlmUsage` は、評価のレポートで、モデルごとの費用と、壊れた出力の多さを
-比べるのに使う。`track_ai_call` は、本番の呼び出しを 1 回ずつ、記録係(`AiCallRecorder`)に渡す。
-保存の方法は、記録係が決める。このモジュールは DB を知らない。
+比べるのに使う。`track_ai_call` は、本番の呼び出しを 1 回ずつ、LangSmith と、記録係
+(`AiCallRecorder`)に渡す。保存の方法は、記録係が決める。このモジュールは DB を知らない。
 """
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Final, Literal, Protocol
+
+from misura.ai.tracing import trace_ai_call
+from misura.core.timezone import utc_now
 
 AiOperation = Literal[
     "classify", "clarify", "extract_details", "review_summary", "embed_document", "embed_query"
@@ -73,19 +76,21 @@ class AiCall:
 
 
 @dataclass(slots=True)
-class AiCallTokens:
-    """`track_ai_call` の中で、応答のトークン数を入れる入れ物。
+class AiCallResult:
+    """`track_ai_call` の中で、応答のトークン数と文を入れる入れ物。
 
-    応答を受け取るまで数が分からないので、後から書き込めるよう、frozen にしない。書き込まな
+    応答を受け取るまで分からないので、後から書き込めるよう、frozen にしない。書き込まな
     かった項目は None のままで、「分からない」を表す。
 
     Attributes:
         input_tokens: 入力のトークン数。
         output_tokens: 出力のトークン数。
+        output_text: 応答の文。LangSmith に送るためのもので、記録係には渡さない。
     """
 
     input_tokens: int | None = None
     output_tokens: int | None = None
+    output_text: str | None = None
 
 
 class AiCallRecorder(Protocol):
@@ -109,41 +114,55 @@ class AiCallRecorder(Protocol):
 
 @asynccontextmanager
 async def track_ai_call(
-    recorder: AiCallRecorder | None, *, operation: AiOperation, model: str
-) -> AsyncGenerator[AiCallTokens]:
-    """中で行う AI の呼び出し 1 回を、終わった直後に記録係へ渡す。
+    recorder: AiCallRecorder | None, *, operation: AiOperation, model: str, input_text: str
+) -> AsyncGenerator[AiCallResult]:
+    """中で行う AI の呼び出し 1 回を、終わった直後に、LangSmith と記録係へ渡す。
 
     例外が出たときも `failed` として渡し、例外はそのまま上げる。失敗した呼び出しも、AI を使った
     回数に入るため。
 
-    中に入れるのは、API の呼び出しと、トークン数の代入だけにする。応答を使う処理まで入れると、
+    LangSmith には、記録係の有無に関係なく渡す。送るかは、`configure_ai_tracing` を呼んだかで
+    決まる。
+
+    中に入れるのは、API の呼び出しと、トークン数と文の代入だけにする。応答を使う処理まで入れると、
     AI は成功したのに、その後の例外で `failed` になる。
 
     Args:
         recorder: 記録係。None なら記録しない。評価の道具は渡さない。
         operation: 処理の種類。`AI_OPERATION_*` を渡す。
         model: 呼ぶモデルの名前。
+        input_text: AI に渡す文。LangSmith に送るためのもので、記録係には渡さない。
 
     Yields:
-        応答のトークン数を入れる入れ物。
+        応答のトークン数と文を入れる入れ物。
     """
 
-    tokens = AiCallTokens()
-    outcome: AiOutcome = "failed"
+    result = AiCallResult()
+    error_type: str | None = None
+    started_at = utc_now()
     try:
-        yield tokens
-        outcome = "succeeded"
+        yield result
+    except BaseException as error:
+        error_type = type(error).__name__
+        raise
     finally:
+        call = AiCall(
+            operation=operation,
+            model=model,
+            outcome="succeeded" if error_type is None else "failed",
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+        )
+        trace_ai_call(
+            call=call,
+            started_at=started_at,
+            ended_at=utc_now(),
+            error_type=error_type,
+            input_text=input_text,
+            output_text=result.output_text,
+        )
         if recorder is not None:
-            await recorder.record(
-                AiCall(
-                    operation=operation,
-                    model=model,
-                    outcome=outcome,
-                    input_tokens=tokens.input_tokens,
-                    output_tokens=tokens.output_tokens,
-                )
-            )
+            await recorder.record(call)
 
 
 def _add_known(total: int | None, value: int | None) -> int | None:
