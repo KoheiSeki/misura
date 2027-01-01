@@ -45,7 +45,7 @@
 - **Redis をジョブの唯一の保存先にしない(レビューの推奨のとおり)。** outbox は DB にあり、正。enqueue に失敗した行は `pending` のまま、5 秒ごとの cron で再送される。enqueue 済みの job が Redis から失われても、`recover_stalled_work` が、**10 分動かない `pending` と `processing` を、5 分ごとの実行で拾い直す**(世代を上げて、outbox に積み直す)。
 - **最悪の遅れ:** Redis が空になっても、10 分から 15 分の遅れで、Capture の処理が再開する。
 - **訂正(2026-12-21)と、その解消(2026-12-24):** 以前は、`processing` が他から見えず、Redis が空になると Capture が `pending` のまま残った。トランザクションを、claim、AI の呼び出し、complete に分けて、解消した([42](./42-guide-short-capture-transactions.md))。ローカルの統合テストで確かめた。実際の worker での試験は、まだ。
-- **残っている漏れ(2027-01-01):** 上の解消は、`processing` になった後だけに効く。配送した後、始まる前の job と、再試行を待つ job は、Capture が `pending` なので、Redis から失われると、`recover_stalled_work` が拾わない。気づく仕組みは 5c で入れる。直すのは別の作業([56](./56-guide-pipeline-health.md) の 5)
+- **残っている漏れ(2027-01-01):** 上の解消は、`processing` になった後だけに効く。配送した後、始まる前の job と、再試行を待つ job は、Capture が `pending` なので、Redis から失われると、`recover_stalled_work` が拾わない。気づく仕組みは 5c で入れた([56](./56-guide-pipeline-health.md))。直すのは 5d([57](./57-guide-recover-lost-captures.md))
 - **決定: Render の Key Value の Free で始める。** 利用者がごく少数で、無料の範囲で始める方針のため。
   - Free は、データがメモリだけ。25 MB、接続 50、workspace に 1 つ。再起動と停止で消える。Render が、いつでも再起動しうる。
   - 有料(月 10 ドルほど。二次情報)は、ディスクへの永続化が既定で有効(1 秒ごと)。
