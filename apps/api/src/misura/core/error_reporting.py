@@ -13,7 +13,12 @@ if TYPE_CHECKING:
     from sentry_sdk.types import Event, Hint
 
 
-def configure_error_reporting(*, service: str, excluded_jobs: Collection[str] = ()) -> None:
+def configure_error_reporting(
+    *,
+    service: str,
+    excluded_jobs: Collection[str] = (),
+    exclude_cron_jobs: Collection[str] = (),
+) -> None:
     """想定外のエラーを Sentry に送るように、SDK を初期化する。DSN が空なら、何もしない。
 
     送るのは、api の想定外の例外と、job の最後の失敗だけ。4xx と、再試行する失敗(`Retry`)は、
@@ -23,6 +28,10 @@ def configure_error_reporting(*, service: str, excluded_jobs: Collection[str] = 
     記録の本文を、外に出さない。SDK の既定は、変数の値、job の引数、リクエストの本文も送るので、
     止める。直前のログや通信(breadcrumb)も残さない。例外の文と URL は、`_prepare_event` で消す。
 
+    worker の定期実行(cron)は、始まりと終わりも Sentry に知らせる。エラーを出さずに worker が
+    止まっても、連絡が途切れたことで気づける。手元(`local`)では、止めるたびに通知が来るので
+    知らせない。
+
     worker では、`startup` ではなく、`jobs/main.py` を読み込むときに呼ぶ。SDK は、arq が worker を
     作る関数に手を入れて job を包むので、worker を作った後では間に合わない。
 
@@ -31,6 +40,9 @@ def configure_error_reporting(*, service: str, excluded_jobs: Collection[str] = 
             これで見分ける。
         excluded_jobs: 失敗しても送らない job の名前。短い間隔で動く job が失敗し続けて、
             月の送信の枠を使い切るのを防ぐ。
+        exclude_cron_jobs: 動いたことを知らせない定期実行の名前。無料の枠で監視できるのは 1 つ
+            なので、残りをここに並べる。失敗したときのエラーは、これに関係なく送る。秒単位の
+            予定の job は、SDK がもともと知らせないので、並べなくてよい。
     """
 
     settings = get_settings()
@@ -41,7 +53,14 @@ def configure_error_reporting(*, service: str, excluded_jobs: Collection[str] = 
         dsn=settings.sentry_dsn,
         environment=settings.environment,
         release=settings.release,
-        integrations=[StarletteIntegration(), FastApiIntegration(), ArqIntegration()],
+        integrations=[
+            StarletteIntegration(),
+            FastApiIntegration(),
+            ArqIntegration(
+                monitor_cron_jobs=settings.environment != "local",
+                exclude_cron_jobs=list(exclude_cron_jobs),
+            ),
+        ],
         auto_enabling_integrations=False,
         auto_session_tracking=False,
         max_breadcrumbs=0,
