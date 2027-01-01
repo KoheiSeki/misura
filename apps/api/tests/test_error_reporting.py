@@ -1,5 +1,7 @@
 """Sentry に送る範囲と、送る中身を、本物の SDK で確かめる。network には送らない。"""
 
+import contextlib
+import importlib
 from collections.abc import Callable, Iterator
 from typing import Any
 from uuid import UUID
@@ -19,6 +21,7 @@ from misura.auth.principal import Principal
 from misura.core.config import get_settings
 from misura.core.error_reporting import configure_error_reporting
 from misura.core.errors import RateLimitExceededError
+from misura.jobs import main as jobs_main
 from misura.jobs.job_context import job_context
 from misura.modules.usage.router import _get_usage_service
 
@@ -30,18 +33,26 @@ class _MemoryTransport(Transport):
     def __init__(self) -> None:
         super().__init__()
         self.events: list[dict[str, Any]] = []
+        self.check_ins: list[dict[str, Any]] = []
 
     def capture_envelope(self, envelope: Envelope) -> None:
+        self.check_ins += [item.payload.json for item in envelope.items if item.type == "check_in"]
         event = envelope.get_event()
         if event is not None:
             self.events.append(dict(event))
 
 
 @pytest.fixture
-def start(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., list[dict[str, Any]]]]:
+def transport() -> _MemoryTransport:
+    return _MemoryTransport()
+
+
+@pytest.fixture
+def start(
+    monkeypatch: pytest.MonkeyPatch, transport: _MemoryTransport
+) -> Iterator[Callable[..., list[dict[str, Any]]]]:
     """DSN を設定して初期化し、送られた event のリストを返す関数を渡す。"""
 
-    transport = _MemoryTransport()
     real_init = sentry_sdk.init
     monkeypatch.setattr(sentry_sdk, "init", lambda **kw: real_init(**kw, transport=transport))
     monkeypatch.setenv("MISURA_SENTRY_DSN", "https://key@sentry.invalid/1")
@@ -192,3 +203,60 @@ async def test_a_job_can_be_left_out(start: Callable[..., list[dict[str, Any]]])
         await _run_job(_job)
 
     assert events == []
+
+
+async def _run_cron_jobs(error: Exception | None = None) -> None:
+    """本物の worker の設定で、定期実行を 1 回ずつ動かす。中身は、DB に触れない関数に替える。"""
+
+    async def job(_ctx: dict[str, Any]) -> None:
+        if error is not None:
+            raise error
+
+    # 初期化は、読み込むときに行われる。DSN を設定した後で、もう一度読み込む
+    settings = importlib.reload(jobs_main).WorkerSettings
+    for cron_job in settings.cron_jobs:
+        cron_job.coroutine = job
+    worker = arq.worker.create_worker(settings, handle_signals=False)
+    for cron_job in worker.cron_jobs:
+        with contextlib.suppress(RuntimeError):
+            await cron_job.coroutine({"job_id": "job-1", "job_try": 1})
+
+
+@pytest.mark.usefixtures("start")
+async def test_only_the_recovery_reports_that_the_worker_is_alive(
+    transport: _MemoryTransport,
+) -> None:
+    await _run_cron_jobs()
+
+    # 無料の枠は、監視 1 つ。ほかの定期実行も送ると、枠を超える
+    assert [(sent["monitor_slug"], sent["status"]) for sent in transport.check_ins] == [
+        ("recover_stalled_work", "in_progress"),
+        ("recover_stalled_work", "ok"),
+    ]
+    # Sentry は、この予定をもとに、来るはずの連絡が途切れたことに気づく
+    assert transport.check_ins[0]["monitor_config"]["schedule"] == {
+        "type": "crontab",
+        "value": "0,5,10,15,20,25,30,35,40,45,50,55 * * * *",
+    }
+    assert transport.check_ins[0]["environment"] == "test"
+
+
+@pytest.mark.usefixtures("start")
+async def test_a_failed_recovery_is_reported_without_the_text(transport: _MemoryTransport) -> None:
+    await _run_cron_jobs(RuntimeError(_PRIVATE_TEXT))
+
+    assert [sent["status"] for sent in transport.check_ins] == ["in_progress", "error"]
+    assert _PRIVATE_TEXT not in str(transport.check_ins)
+
+
+@pytest.mark.usefixtures("start")
+async def test_a_local_worker_does_not_report(
+    transport: _MemoryTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 手元の worker は、毎日止める。送ると、止めるたびに、途切れたと知らされる
+    monkeypatch.setenv("MISURA_ENVIRONMENT", "local")
+    get_settings.cache_clear()
+
+    await _run_cron_jobs()
+
+    assert transport.check_ins == []

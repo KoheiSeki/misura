@@ -29,7 +29,11 @@ from misura.modules.digests.constants import (
     DIGEST_GENERATION_MAX_ATTEMPTS,
 )
 
-configure_error_reporting(service="worker", excluded_jobs={RELAY_OUTBOX_EVENTS_JOB_NAME})
+configure_error_reporting(
+    service="worker",
+    excluded_jobs={RELAY_OUTBOX_EVENTS_JOB_NAME},
+    exclude_cron_jobs={RUN_DAILY_DIGEST_JOB_NAME},
+)
 
 
 async def startup(_ctx: dict[str, Any]) -> None:
