@@ -303,12 +303,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 4b | AI 使用量の記録と、profile の表示、上限での停止(3 つの PR) | 1 つ目(記録)は完了(#45、2026-12-31。AI の API を 1 回呼ぶごとに、`app.ai_usage_events` に 1 行残す(RLS 付き)。処理が失敗しても残り、使用量の保存に失敗しても、処理は続ける。本物の AI で、記録 1 件と検索 1 回の 4 行を確かめた。**未確認:** 聞き返しと振り返りの要約の、本物の応答。[50](./50-guide-ai-usage.md))。2 つ目(表示)も完了(#46、2026-12-31)。月の上限は 3,000 回。[52](./52-guide-usage-display.md)。3 つ目(上限での停止)も完了(#50、2027-01-01)。記録の整理だけを止め、翌月 1 日に自動で行う。ローカルの画面と DB で、AI を呼ばずに `on_hold` になることを確かめた。**未確認:** 実際に月が変わったときの再開、上限での週の振り返り(本物の worker)。[55](./55-guide-usage-limit.md) |
 | 5 | Sentry(web、api、worker)と、release の識別子。2 つの PR(api と worker、web) | 1 つ目(api と worker)は完了(#48、2026-12-31。[53](./53-guide-sentry-api-worker.md))。本物の Sentry に届くことも確かめた。送るのは、想定外の 500 と、job の最後の失敗だけ。記録の本文は送らない。trace と replay は入れない。2 つ目(web)も完了(#49、2027-01-01。[54](./54-sentry-web.md))。本物の Sentry に届くことも確かめた。source map と commit SHA は、デプロイのときに入れる |
 | 5c | `/health/pipeline` と、worker の定期実行からの連絡(Sentry の cron monitor) | 完了(#51、2027-01-01)。全利用者の滞りを、集計だけを返す DB の関数で読む。Sentry の 2 つの監視の設定は、デプロイのとき。**未確認:** Sentry への実際の連絡、worker を止めたときの 503(実機)。[56](./56-guide-pipeline-health.md) |
-
-**進行中:**
-
-| 順 | 作業 | 状態 |
-| --- | --- | --- |
-| 5d | 配送した後に job が失われた Capture を、`recover_stalled_work` が拾う(5c の設計で見つかった漏れ) | 進行中(`fix/recover-lost-pending-captures`)。本番の前の、Redis を空にする試験に要る。[57](./57-guide-recover-lost-captures.md) |
+| 5d | 配送した後に job が失われた Capture を、`recover_stalled_work` が拾う(5c の設計で見つかった漏れ) | 完了(#52、2027-01-01)。10 分より前から `pending` で、配送待ちの outbox が無いものも、次の世代でやり直す。**未確認:** 本物の Redis を空にしての復旧(本番の前に、ステージングで試す)。[57](./57-guide-recover-lost-captures.md) |
 
 **これから(ローカルで進める。デプロイを前提にしない):**
 
@@ -317,7 +312,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | 5b | LangSmith(AI の呼び出しの trace。本番は本文を隠す) | `feat/langsmith` | 5。本文を送るかの決定 |
 | C1 | **「Misura に聞く」チャット(LangGraph)。** 自分の記録について答えるエージェントを、LangGraph のグラフで作る。道具は、既存の検索(hybrid)、Today、ダイジェスト。データを変える操作は、確認を挟む(「Phase 14 の後」の 1) | `feat/chat-langgraph`(ガイドは、着手の前に書く) | 2c、4、4b、5b |
 
-進める順番は、**2、3、3b、4、4c、4d、4b、5、5c、5d、5b、C1**(5c までと、2c は完了。5d が進行中。4c に残る画面の分割は、急がない)。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
+進める順番は、**2、3、3b、4、4c、4d、4b、5、5c、5d、5b、C1**(5d までと、2c は完了。次は 5b。4c に残る画面の分割は、急がない)。5c は、2 と 5 のあと。5b は、本文を送るかの決定のあと。C1 は、新しい表を RLS 付きで作る(2c)、利用者ごとの rate limit と AI 使用量の記録(4、4b)、AI の呼び出しの trace(5b)のあとに着手する。チャットは AI の呼び出しが増えるので、費用の上限と記録が、先に要る。見積もりの時間は、各作業のガイドを書くときに出す(未確認)。
 
 **後ろにずらす(デプロイの時期。提出の時期に合わせる):**
 
@@ -325,7 +320,7 @@ Week 10.5 で決めた設計を、デプロイの前に、既存の画面に反�
 | --- | --- |
 | 6 | `render.yaml` に、worker、Redis、環境変数、health check の経路を足す |
 | 7、7b | Supabase production に migration とロールを適用する。バックアップ(`pg_dump` を暗号化して R2 へ)と、復旧の演習。**招待の前に要る** |
-| 8、9、9b、10 | api と worker を Render へ deploy する。デプロイ先で測る。Redis を空にして、復旧を試す(5d が要る)。サイズと数を決める |
+| 8、9、9b、10 | api と worker を Render へ deploy する。デプロイ先で測る。Redis を空にして、復旧を試す。サイズと数を決める |
 | 11 | web を Vercel へ deploy する。OAuth の redirect と CORS の origin を、本番のドメインに合わせる |
 | (5、5c の残り) | Sentry の 2 つの監視(uptime と cron)を設定し、通知が届くことを確かめる([56](./56-guide-pipeline-health.md) の 4)。web の source map と、release の commit SHA を入れる([54](./54-sentry-web.md)) |
 | (Week 10.6 の残り) | SSO。デプロイの前に要る |
